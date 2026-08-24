@@ -1,0 +1,1172 @@
+/* ==========================================================================
+   CINDER CIRCUIT — design tokens, reset, shared components.
+
+   The HUD stylesheet and this one both live under #ui-root, so every class
+   here is namespaced `cc-`. Bare element selectors appear only in the reset.
+
+   Visual direction: grimy machine-cathedral. Stamped brass and slate, hard
+   corners, a 1px bright top/left edge on every plate, dark translucent bodies,
+   amber accents and uppercase letter-spaced labels.
+   ========================================================================== */
+
+:root {
+  /* -- the grid ---------------------------------------------------------- *
+
+     ONE WORLD TEXEL, IN CSS PIXELS. Every measurable edge in the DOM UI is
+     built out of this and nothing else.
+
+     The scene renders into a ~640x360 buffer with NEAREST filtering and is
+     blitted at an INTEGER upscale, so the thinnest mark the world can draw is
+     that upscale wide: 2px at 1366x768, 3px at 1920x1080. The DOM composites at
+     1 device pixel and was not tied to it at all, so the UI was drawing detail
+     three times finer than anything beside it — measured at 1920x1080 the plate
+     dither was a 1px repeat against a 3px world, the health-bar dividers landed
+     on fractions of a pixel, and no font-size in the ramp put a glyph cell on a
+     whole number of texels.
+
+     THE UI'S TEXEL IS THE WORLD'S TEXEL, AND THE LADDER BELOW IS THE WORLD'S
+     OWN RULE RESTATED IN MEDIA QUERIES.
+
+     PixelPipeline.resize picks the auto scale from BOTH axes:
+
+         fovScale = max(1, min(floor(w / 640), floor(h / 360)))
+
+     and in auto mode that is the whole function — the MAX_INTERNAL clawback
+     loop is guarded by `scale < fovScale`, which is false when scale IS
+     fovScale. The rule exists to hold a field-of-view floor: the buffer is
+     never smaller than 640x360 texels, so a bigger canvas can only ever show
+     MORE world.
+
+     This ladder used to be `round(h / 360)`, from an older revision of that
+     function, and height alone. Measured across twelve resolutions, five
+     disagreed with the world — 1024x768, 1280x1024, 1440x900, 1600x900 and
+     1680x1050 — and every disagreement made the UI's logical box SMALLER than
+     the world's floor: 480x300 texels at 1440x900, 427x341 at 1280x1024,
+     against a world that was drawing 720x450 and 640x512. The UI was being
+     asked to lay 8 rows of THIS RUN out in 300 texels of height while the
+     world beside it had 450, and it cut the last six of them.
+
+     Taking the world's rule instead makes 640x360 texels the FLOOR of the UI's
+     box at every supported resolution, which is the only property a layout can
+     be authored against. Every screen in this product is therefore designed to
+     fit 640x360 logical, and a bigger display buys room, never takes it.
+
+     Each rung is `w >= 640k AND h >= 360k`. Later rungs are strictly stricter
+     than earlier ones, so the cascade resolves to the largest k that clears
+     both — which is exactly the min-of-floors above.
+
+     THE PIXEL-SCALE SETTING DELIBERATELY DOES NOT MOVE THIS, and that is a
+     decision now rather than an omission.
+
+     Measured at 1920x1080: auto gives 3x and a 640x360 buffer; forcing 1x or 2x
+     gives 2x and a 960x540 buffer; forcing 3x gives auto back. At 2560x1440,
+     auto is 4x/640x360 and forcing 1x is 2x/1280x720. A forced scale can only
+     be LOWER than auto (`min(forcedScale, fovScale)`), so it only ever makes
+     the buffer BIGGER and the world's own texel SMALLER — a finer image with
+     more world in it, which is the opposite direction from chunky.
+
+     That is exactly why the UI must not follow it. If it did, forcing 1x on a
+     1080p display would put --px at 1px and --type-1 at 8px: a 5x7 face at one
+     device pixel per texel, and the UI drawing detail three times finer than
+     the world beside it, which is the defect this whole token exists to
+     remove. The setting is a control over the WORLD's resolution; --px stays on
+     the largest texel the viewport supports, which is the largest legible type
+     it supports. The one consequence to know: with a forced low scale the UI's
+     texel is COARSER than the world's — a chunky overlay over a fine image,
+     which is a look rather than a bug, and the safe side of the two. */
+  --px: 1px;
+
+  /* -- type ------------------------------------------------------------- */
+
+  /* CinderMono is built at boot by src/art/sprites/uifont.ts, out of the same
+     5x7 bitmap alphabet the sprite batch draws damage numbers with, and handed
+     to the CSS engine through the FontFace API. Before it existed this token
+     named only generic families, so the logotype, the sigil cards and the HUD
+     numerals were set in whatever the player's OS resolved `ui-monospace` to —
+     Cascadia or Consolas here, Courier New on a machine that fell through — and
+     no screenshot of the build represented what an arbitrary player saw.
+
+     The old stack stays behind it deliberately. A browser without FontFace, or
+     a buffer the font sanitiser rejects, then degrades to exactly what the UI
+     rendered in before rather than to no font at all. Any character CinderMono
+     does not carry falls back the same way, which is why its coverage was
+     extended past the bitmap alphabet to all of printable ASCII. */
+  --cc-font: 'CinderMono', ui-monospace, 'DejaVu Sans Mono', 'Courier New', monospace;
+
+  /* THE RAMP IS THREE SIZES, AND THREE IS ALL A 5x7 BITMAP FACE CAN HAVE.
+
+     CinderMono is eight authored cells to the em (see uifont.ts), so
+     cell = fontSize / 8, and the cell only lands on the world's grid when
+
+         fontSize = 8 * m * --px       m = 1, 2, 3, ... whole texels per cell
+
+     There is nothing in between. At 1920x1080, where --px is 3px, the entire
+     set of on-grid sizes is 24px, 48px, 72px, 96px — the gap between the first
+     two is 24px, which is wider than the whole old six-step ramp (14px to 52px
+     at that viewport). So the six steps genuinely cannot survive: --type-1
+     through --type-4 all resolve to the same one-cell size, and the ramp
+     carries three physical sizes instead of six.
+
+     That is the honest trade and it is worth taking, because the sizes it
+     replaced were all WRONG rather than merely different. Measured on the
+     shipped build at 1920x1080, --type-1 put a glyph stem at 1.35 CSS pixels
+     and --type-3 at 1.64 — under and over half of one world texel, drawing
+     letterforms out of detail the game beside them cannot express at all. One
+     cell per texel makes the cap height exactly 7 texels, which on a 360-texel
+     screen is the proportion every bitmap-font game has always used; the old
+     ramp put its cap height between 3.2 texels (--type-1) and 3.8 (--type-3),
+     and read as a web app's chrome laid over pixel art.
+
+     The four tokens that collapsed still exist and still differ, because
+     hierarchy at one size is carried by case, colour, tracking and rule —
+     which is what this design was already doing with them.
+
+     m = 1: body, labels, values, card names, hints.
+     m = 2: screen headings and the run-summary banner.
+     m = 3: the boot wordmark, the one display size in the game. */
+  --type-1: calc(var(--px) * 8);
+  --type-2: calc(var(--px) * 8);
+  --type-3: calc(var(--px) * 8);
+  --type-4: calc(var(--px) * 8);
+  --type-5: calc(var(--px) * 16);
+  --type-6: calc(var(--px) * 24);
+
+  /* Tracking, in cells. `em` is safe here in a way that raw px is not: every
+     font-size above is 8 texels times a whole number, so 0.125em is exactly one
+     texel at EVERY step of the ramp and cannot drift. The old values ran from
+     0.02em to 0.34em across some seventy declarations in the three stylesheets,
+     every one of them a fraction of a texel — and Chrome quantises a glyph
+     origin to a quarter pixel, so the same letter came out of the rasteriser up
+     to four different ways inside one word.
+
+     One texel of tracking also puts two cells between the ink of neighbouring
+     glyphs, which is exactly the rhythm the in-world sprite font has — font.ts
+     advances by GLYPH_W + 2 because each sprite glyph carries a 1px outline on
+     both sides. The menus and the damage numbers are now spaced alike as well
+     as shaped alike. */
+  --track-1: 0.125em;
+  --track-2: 0.25em;
+  --track-3: 0.375em;
+
+  /* Line box, in cells: 1.5em is 12 texels at every step of the ramp, so
+     stacked lines land on the grid as well as the glyphs inside them.
+
+     Three rungs and not two, because eleven declarations across menus.css were
+     setting 1.4, 1.45 or 1.55 by hand - 11.2, 11.6 and 12.4 texels on an
+     8-texel face. A fractional line box is the same defect as a fractional
+     glyph cell, one axis over: every line after the first in a wrapped
+     paragraph starts off the grid, and the error accumulates down the block.
+     1.375 is 11 texels and is what those hand-set values were reaching for. */
+  --leading: 1.5;
+  --leading-prose: 1.375;
+  --leading-tight: 1.25;
+
+  /* -- rhythm ----------------------------------------------------------- *
+     In texels, and chosen to sit close to what the old clamp() ladder actually
+     measured at 1920x1080 (4, 8, 13, 20, 30, 46 CSS px against 3, 6, 12, 18,
+     30, 48 here) so that the layout absorbs the larger type rather than
+     compounding it. At 1366x768 the new ladder is tighter than the old one by
+     about a fifth, which is the room the type needed. */
+  --space-1: calc(var(--px) * 1);
+  --space-2: calc(var(--px) * 2);
+  --space-3: calc(var(--px) * 4);
+  --space-4: calc(var(--px) * 6);
+  --space-5: calc(var(--px) * 10);
+  --space-6: calc(var(--px) * 16);
+
+  /* THE SPACE BETWEEN A LABEL AND THE VALUE IT NAMES, and it is not a rhythm
+     step — it is a property of the typeface, so it is derived rather than
+     chosen.
+
+     `ROOM1/27`, `JUDGMENT FAN30 FLUX`, `400CROWNS`, `RUN SEEDCINDER-TEST-01`
+     and `0ASH SHARDS EARNED` all rendered as one word. Every one of them was
+     set with `gap: var(--space-2)` or `--space-1` — 6px and 3px at 1920x1080 —
+     which is a rhythm step doing a typographic job. Two adjacent words need a
+     GLYPH ADVANCE between them or the eye reads them as one token, and no
+     rhythm step in the ladder above happens to be one.
+
+     Measured on the shipped build with playwright, at the HUD/menu body size
+     of 24px (8 texels, see the type ramp): CinderMono advances exactly 18px
+     per character bare, and exactly 21px with `--track-1` — 11 tracked
+     characters measure 231px, 11 bare ones 198px, both dead on. So one texel
+     of tracking is one texel of advance, as the tracking note above claims,
+     and the advance is 6 bare texels.
+
+     Six texels is that bare advance. Ink-to-ink it is worth more than six,
+     because a tracked label already carries one texel of trailing track past
+     its last stem: 18px of gap plus 3px of trailing track is 21px, exactly one
+     TRACKED advance. So a label/value pair separated by this token reads with
+     a full character between them whether or not the label is tracked, which
+     is the property that was missing.
+
+     It is a token and not six literal texels because the same pair appears in
+     both stylesheets and the two must not drift. */
+  --label-gap: calc(var(--px) * 6);
+
+  /* -- ink -------------------------------------------------------------- */
+  /* AN INK COLOUR HAS TO SURVIVE THE THRESHOLD FILTER'S ROUND TRIP, and that
+     is a real constraint on the value, not a note about rendering.
+
+     `--crisp` (see below) is an SVG alpha threshold. Chrome hands a filter
+     primitive UNPREMULTIPLIED colour, so before `feFuncA` runs it divides the
+     stored premultiplied bytes by the pixel's coverage, and afterwards it
+     multiplies them back. Measured on the delivered build, the glyph edge that
+     survives the threshold has coverage 229/255 — so its colour makes the trip
+     through a 230-value channel, and 26 of the 256 input levels have nowhere of
+     their own to land. A level that collides comes back one unit light.
+
+     The geometry is unaffected: the edge pixel is still opaque and the ink span
+     is still a whole number of texels. But it is a DIFFERENT COLOUR from the
+     pixel beside it by one unit in one channel, so a 15px stem rasterises as
+     1 + 13 + 1 instead of 15, and the 13 is off the grid. That is invisible to
+     a player and completely visible to tools/pixel-grid.mjs, which is the point
+     — base.css claims below that a line of CinderMono "rasterises to two
+     luminance levels", and with a colliding level it rasterises to three.
+
+     --ink-faint was #7b7263. Red 0x7b = 123 is one of the 26 that collide, so
+     every one of the fifteen menu elements set in it carried a one-pixel halo
+     and measured 11-21% off-grid, while the eleven other crisped ink colours
+     all measured 0.0%. Red 0x7a = 122 does not collide (measured; so do 121,
+     124 and 126 — 122 is simply the smallest move). The colour changes by one
+     part in 255 of one channel, which is below the threshold of vision and is
+     not a design decision; the constraint is.
+
+     If you add an ink colour that carries `--crisp`, pixel-grid.mjs will tell
+     you whether the level collides. Do not guess: the unstable set is not the
+     same in the three channels, because the rasteriser samples them at
+     different subpixel offsets, so no arithmetic on the hex predicts it. */
+  --ink: #efe6d6;
+  --ink-dim: #b2a691;
+  --ink-faint: #7a7263;
+  --ink-invert: #0a0810;
+
+  /* -- plate ------------------------------------------------------------ */
+  --plate: rgba(17, 14, 22, 0.90);
+  --plate-2: rgba(27, 22, 34, 0.94);
+  --plate-3: rgba(39, 32, 47, 0.96);
+  --plate-solid: #15111c;
+  --plate-sunk: rgba(6, 5, 9, 0.66);
+
+  /* -- edge ------------------------------------------------------------- */
+  --edge: rgba(196, 176, 138, 0.34);
+  /* The same colour as --edge, already composited over --plate-solid.
+     A translucent border on an element that carries text is the reason that
+     element cannot be crisped: the alpha threshold that hardens the glyph
+     edges would take a 0.34-alpha rule to zero and delete it. Pre-composited,
+     the rule is opaque, survives the threshold, and the heading above it gets
+     to be pixel type like everything else. 196,176,138 at 34% over 21,17,28. */
+  --edge-opaque: #514741;
+  --edge-hi: rgba(255, 231, 188, 0.60);
+  --edge-low: rgba(0, 0, 0, 0.72);
+
+  /* -- accent ----------------------------------------------------------- */
+  --accent: #ffb45a;
+  --accent-hot: #ffe0b0;
+  --accent-deep: #a3590f;
+
+  /* -- semantic --------------------------------------------------------- */
+  --danger: #ff5b46;
+  --good: #8fd44a;
+  --crowns: #f0c04a;
+  --shard: #b98cf0;
+
+  /* Rarity, one ladder for the whole game. The offer cards and the loadout
+     screen were coding rarity differently, so the convention the player learns
+     in the inventory was unusable on the screen where they choose. */
+  --rar-common: #9a9384;
+  --rar-rare: #6fb6e8;
+  --rar-epic: #b98cf0;
+  --rar-legendary: #ffe0b0;
+  --hp: #d8433f;
+  --flux: #53c9e8;
+  --iron: #c8ccd8;
+
+  /* The crisping filter, and it is load-bearing rather than a polish pass.
+     Chrome's text rasteriser spreads every glyph edge by exactly one pixel on
+     each side, at every font-size and every sub-pixel phase — measured as the
+     fixed coverage pair 53 and 242 around a stem whose geometry is exactly on
+     the grid. So a stroke of N texels arrives as N - 2 solid pixels, and N - 2
+     is never a multiple of the upscale when N is: putting the glyph cell on a
+     whole texel makes the raster WORSE on its own. Measured with
+     tools/pixel-grid.mjs at 1920x1080, `.cc-h` reads 79.6% off-grid before this
+     pass, 96.6% with the cell on the grid and this filter absent, and 0.0% with
+     it present. An alpha threshold restores the geometry exactly: a line of
+     CinderMono then rasterises to two luminance levels and every ink run and
+     every gap run is a whole number of texels wide.
+
+     The element it names is installed by src/art/sprites/uifont.ts, on the same
+     boot path and in the same breath as the face itself, because
+     `filter: url(#id)` resolves only against a filter element in the same
+     document and no stylesheet can create one. A data: URL is not a way round
+     that — Chrome silently ignores an external filter reference, verified side
+     by side against an unfiltered control. The two belong together in any case:
+     a bitmap face and the threshold it is rasterised through are one decision.
+
+     If that never runs — a browser without FontFace, a rejected buffer — this
+     reference is left dangling, and a dangling url() filter is treated as
+     `filter: none` by Chrome, verified against an unfiltered control and
+     identical to the pixel. The UI then renders exactly as it did before rather
+     than disappearing, which is the same failure mode the font already has.
+
+     The one rule that matters when applying it: NEVER put it on an element that
+     paints anything but text. The threshold is on alpha, so a plate background
+     at 0.90 alpha snaps to fully opaque and a hairline border at 0.34 alpha
+     disappears outright. Only leaves whose entire painted output is glyphs. */
+  --crisp: url(#cc-crisp);
+
+  /* -- motion ----------------------------------------------------------- */
+  /* One texel. A 1px rule is a third of the thinnest line the world can draw at
+     1920x1080, so every plate edge, every divider and every focus ring in the
+     UI was finer than any edge in the art it sits on. */
+  --line: var(--px);
+  --dur-1: 90ms;
+  --dur-2: 170ms;
+  --dur-3: 330ms;
+  --ease: cubic-bezier(0.2, 0.72, 0.2, 1);
+  --flash: 1;
+}
+
+/* One step per integer upscale the pipeline can choose, from BOTH axes. See
+   --px above: rung k is `w >= 640k and h >= 360k`, which is PixelPipeline's
+   `max(1, min(floor(w / 640), floor(h / 360)))` written as a cascade. Nine
+   rungs, because 5760x3240 is where a triple-4K wall would reach 9x. */
+@media (min-width: 1280px) and (min-height: 720px)  { :root { --px: 2px; } }
+@media (min-width: 1920px) and (min-height: 1080px) { :root { --px: 3px; } }
+@media (min-width: 2560px) and (min-height: 1440px) { :root { --px: 4px; } }
+@media (min-width: 3200px) and (min-height: 1800px) { :root { --px: 5px; } }
+@media (min-width: 3840px) and (min-height: 2160px) { :root { --px: 6px; } }
+@media (min-width: 4480px) and (min-height: 2520px) { :root { --px: 7px; } }
+@media (min-width: 5120px) and (min-height: 2880px) { :root { --px: 8px; } }
+@media (min-width: 5760px) and (min-height: 3240px) { :root { --px: 9px; } }
+
+/* --------------------------------------------------------------------------
+   Reset — the only place bare element selectors are allowed.
+   -------------------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: #07060b;
+  color: var(--ink);
+  font-family: var(--cc-font);
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeSpeed;
+}
+
+/* --------------------------------------------------------------------------
+   Root layer
+   -------------------------------------------------------------------------- */
+
+.cc-menus {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  font-family: var(--cc-font);
+  color: var(--ink);
+  font-size: var(--type-3);
+  line-height: var(--leading);
+  pointer-events: none;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  /* CinderMono ships one weight. Asking for 700 made Chrome synthesise a bold
+     by dilating the outline, which is the single worst thing that can happen to
+     a bitmap face. Measured on an isolated line of CinderMono, asking for 700
+     took the count of partly-covered pixels from 246 to 328 and the number of
+     distinct coverage levels from two to more than six, and `.cc-h` — the one
+     element in the UI that asked for it — was at 79.6% off-grid, the worst
+     number the tool reported. Turning synthesis off
+     here catches every rule at once; the `font-weight: 700` declarations that
+     asked for it have also been dropped, so nothing depends on this being the
+     thing that saves it. */
+  font-synthesis: none;
+}
+
+.cc-menus[data-motion='reduced'] *,
+.cc-menus[data-motion='reduced'] *::before,
+.cc-menus[data-motion='reduced'] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+.cc-menus[data-contrast='high'] {
+  --edge: rgba(255, 255, 255, 0.55);
+  /* 255,255,255 at 55% over --plate-solid, matching --edge above. */
+  --edge-opaque: #969499;
+  --edge-hi: rgba(255, 255, 255, 0.92);
+  --ink-dim: #d8d0c2;
+}
+
+.cc-screen {
+  position: absolute;
+  inset: 0;
+  display: none;
+  pointer-events: none;
+}
+
+.cc-screen.is-open {
+  display: block;
+  pointer-events: auto;
+}
+
+/* A FLAT WASH, NOT A GRADIENT, AND THE REASON IS MEASURED.
+ *
+ * This was a radial gradient, which varies along both axes and so emits a
+ * different colour in every output pixel of every row. That alone would be the
+ * per-output-pixel fault the composite shader was fixed for, repainted in the
+ * DOM on top of it. But a vertical gradient does not fix it either, and that
+ * is the part worth writing down: Chrome DITHERS a translucent gradient. A
+ * 180deg ramp between two rgba() colours measures 299 colour changes across a
+ * 300px row — one per pixel — because Skia applies an ordered dither to the
+ * alpha it is interpolating, and an ordered dither is two-dimensional. Only
+ * three background forms measured zero horizontal changes in a row: a solid
+ * colour (translucent or not), a repeating-linear-gradient with hard stops,
+ * and an inset box-shadow band.
+ *
+ * So the scrim is a flat wash. This is the single biggest thing standing
+ * between the menus and the pixel grid — measured on the settings heading at
+ * 1366x768, replacing the plate and scrim gradients under it with flat fills
+ * took its run histogram from 3px-dominated and 50% off-grid to every run a
+ * multiple of the 4px glyph cell and 0% off-grid, with nothing else changed. */
+.cc-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(6, 5, 10, 0.90);
+  pointer-events: auto;
+}
+
+.cc-backdrop--soft {
+  background: rgba(6, 5, 10, 0.62);
+}
+
+/* --------------------------------------------------------------------------
+   Plates
+   -------------------------------------------------------------------------- */
+
+/* Menu plates are made of the same material as HUD plates: a top sheen, a
+   1px scanline dither, and a diagonal fall from lit to shadow. The two halves
+   of the game were built with two different plate treatments — flat fill here,
+   stamped metal in the HUD — and every menu therefore read as a different
+   product's UI dropped on top of the game. */
+.cc-plate {
+  position: relative;
+  /* The body is a flat translucent wash and the tonal fall is two inset bands.
+     It was `linear-gradient(158deg, rgba(...0.94), rgba(...0.96))`, which is
+     wrong twice: a diagonal ramp changes colour along x, and a TRANSLUCENT ramp
+     of any angle is dithered by Skia at one pixel. Measured inside the settings
+     heading's own box at 1920x1080 the plate alternated 37,32,44 and 37,33,44
+     for the entire 384px width — and those single-pixel steps, not the type,
+     are what the run histogram of every menu element was actually made of.
+     See --crisp and .cc-backdrop for the full measurement. */
+  background-color: rgba(20, 16, 26, 0.95);
+  /* One texel of scanline, two clear. It was 1px on 2px off, which at 1920x1080
+     textured the plate three times finer than the smallest mark the world can
+     draw and resampled to a smear under any zoom. A repeating gradient with
+     hard stops is one of the three background forms that measured zero
+     horizontal colour changes in a row. */
+  background-image: repeating-linear-gradient(0deg,
+    rgba(0, 0, 0, 0.22) 0 var(--px),
+    rgba(0, 0, 0, 0) var(--px) calc(var(--px) * 3));
+  border: var(--line) solid var(--edge-low);
+  border-top-color: var(--edge-hi);
+  border-left-color: var(--edge-hi);
+  border-radius: 0;
+  box-shadow:
+    inset 0 0 0 var(--px) rgba(0, 0, 0, 0.55),
+    /* Lit at the top, shaded at the foot: the fall the diagonal ramp used to
+       carry, as two hard bands the world could draw. */
+    inset 0 var(--px) 0 0 rgba(255, 226, 178, 0.14),
+    inset 0 calc(var(--px) * -4) 0 0 rgba(0, 0, 0, 0.30),
+    0 calc(var(--px) * 4) calc(var(--px) * 12) rgba(0, 0, 0, 0.62);
+  padding: var(--space-4) var(--space-5);
+}
+
+/* The stamped rivet the HUD puts in the top-left of every plate. */
+.cc-plate::before {
+  content: '';
+  position: absolute;
+  left: var(--px);
+  top: var(--px);
+  width: var(--px);
+  height: var(--px);
+  background: var(--edge-hi);
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.cc-plate::after {
+  content: '';
+  position: absolute;
+  inset: calc(var(--px) * 2);
+  border: var(--line) solid rgba(196, 176, 138, 0.12);
+  pointer-events: none;
+}
+
+.cc-plate__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  border-bottom: var(--line) solid var(--edge);
+  padding-bottom: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.cc-plate__sub {
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: var(--type-2);
+  letter-spacing: var(--track-1);
+  filter: var(--crisp);
+}
+
+.cc-plate__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+}
+
+/* --------------------------------------------------------------------------
+   Type
+   -------------------------------------------------------------------------- */
+
+/* The heading's amber bloom is gone and nothing has replaced it. `0 0 14px` of
+   0.35-alpha amber is a soft radial gradient — sub-texel detail by definition,
+   the exact thing this pass exists to remove — and under the crisping threshold
+   it would have come back as a blocky halo at whatever alpha contour the
+   threshold happens to cut, which is worse than either having it or not. */
+.cc-h {
+  margin: 0;
+  font-size: var(--type-5);
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  color: var(--ink);
+  /* No shadow at all, and it has to be none rather than one texel: the crisping
+     threshold acts on alpha, so an opaque shadow under a glyph lifts the
+     glyph's own partial-coverage edge over the threshold and it survives as a
+     colour blend instead of being cut away. Measured at 1920x1080 that turned
+     a 6-texel stem into 5 solid pixels plus two blended columns. A heading
+     always stands on a plate; the plate is the contrast. */
+  filter: var(--crisp);
+}
+
+.cc-h--small {
+  font-size: var(--type-4);
+  letter-spacing: var(--track-1);
+}
+
+/* This used to be the one heading that could not be crisped, because the rule
+   under it was `--edge` at 0.34 alpha and the threshold is on alpha, so the
+   filter would have deleted its own underline. It was also, measured across
+   every visible text element on six screens, the WORST element in the UI at
+   90.4% of its runs off the pixel grid — the exemption was load-bearing.
+   Pre-compositing the rule (see --edge-opaque) removes the conflict rather
+   than trading one defect for the other. */
+.cc-h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--type-2);
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  color: var(--accent);
+  border-bottom: var(--line) solid var(--edge-opaque);
+  padding-bottom: var(--space-1);
+  filter: var(--crisp);
+}
+
+.cc-label {
+  font-size: var(--type-1);
+  /* Was 0.26em, then 0.13em. Now one texel, like everything else that puts
+     space between two glyphs in this UI. */
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  filter: var(--crisp);
+}
+
+.cc-hint {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  filter: var(--crisp);
+}
+
+.cc-empty {
+  margin: var(--space-3) 0;
+  font-size: var(--type-2);
+  letter-spacing: var(--track-1);
+  color: var(--ink-faint);
+  filter: var(--crisp);
+}
+
+/* Three hard bands instead of a continuous fade. A 90deg ramp is the same
+   per-output-pixel fault as the diagonal plate fall, and on a one-texel-tall
+   rule it is the ONLY thing the element paints, so a divider 300px long emitted
+   300 different colours. Stated in texels the rule steps down twice and stops,
+   which is how a fade is drawn in pixel art and is legible as the same
+   gesture. */
+.cc-rule {
+  height: var(--line);
+  background: linear-gradient(90deg,
+    var(--accent) 0 calc(var(--px) * 10),
+    var(--accent-deep) calc(var(--px) * 10) calc(var(--px) * 26),
+    rgba(255, 180, 90, 0) calc(var(--px) * 26));
+}
+
+/* --------------------------------------------------------------------------
+   Buttons
+   -------------------------------------------------------------------------- */
+
+.cc-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  background: var(--plate-2);
+  color: var(--ink);
+  border: var(--line) solid var(--edge-low);
+  border-top-color: var(--edge-hi);
+  border-left-color: var(--edge-hi);
+  border-radius: 0;
+  font: inherit;
+  font-size: var(--type-3);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+
+/* Was a 6x8 CSS-border triangle. A diagonal edge is the one shape a browser
+   cannot draw on the pixel grid — it is antialiased by definition — and at
+   1920x1080 it was also 6 CSS pixels of a 3px-texel world, so it was both
+   off-grid and two thirds of a texel out of step with the type beside it. Two
+   stacked texels read as the same "you are here" arrow head at this size and
+   are exactly what the world could draw. */
+.cc-btn__caret {
+  width: calc(var(--px) * 2);
+  height: calc(var(--px) * 4);
+  flex: none;
+  background: var(--accent);
+  /* A staircase, not a triangle. Every vertex sits on a texel boundary — 50% of
+     two texels is one, 25% of four is one — so the shape has only axis-aligned
+     edges and the rasteriser has nothing to antialias. A diagonal clip-path
+     would have been the same fault as the CSS-border triangle it replaced, only
+     drawn a different way. */
+  clip-path: polygon(0 0, 50% 0, 50% 25%, 100% 25%, 100% 75%, 50% 75%, 50% 100%, 0 100%);
+  opacity: 0;
+  transition: opacity var(--dur-1) var(--ease), transform var(--dur-1) var(--ease);
+  transform: translateX(-4px);
+}
+
+/* The crisping lives here and not on `.cc-btn`, because the button paints a
+   translucent plate, a 1px border and a focus glow, and an alpha threshold over
+   all of that snaps the plate to fully opaque and deletes the border. The span
+   is pure glyphs, so it can carry it. */
+.cc-btn__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  filter: var(--crisp);
+}
+
+.cc-btn:hover,
+.cc-btn.is-focus {
+  background: var(--plate-3);
+  color: var(--accent-hot);
+}
+
+.cc-btn:hover .cc-btn__caret,
+.cc-btn.is-focus .cc-btn__caret {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.cc-btn.is-focus {
+  outline: none;
+  box-shadow:
+    inset 0 0 0 var(--px) var(--accent),
+    0 0 calc(var(--px) * 5 * var(--flash)) rgba(255, 180, 90, calc(0.35 * var(--flash)));
+}
+
+.cc-btn:focus-visible {
+  outline: calc(var(--px) * 2) solid var(--accent);
+  outline-offset: var(--px);
+}
+
+/* Flat. A translucent ramp is dithered per pixel by Skia — see .cc-backdrop —
+   and this one sat directly under the button's own label. */
+.cc-btn--major {
+  background: rgba(255, 180, 90, 0.12);
+  border-bottom-color: var(--accent-deep);
+}
+
+.cc-btn--ghost {
+  background: transparent;
+  color: var(--ink-dim);
+}
+
+.cc-btn--warn {
+  color: #ffb9a8;
+}
+
+.cc-btn--danger {
+  background: rgba(255, 91, 70, 0.16);
+  color: #ffd8cf;
+  border-bottom-color: #7d1f14;
+}
+
+.cc-btn.is-armed {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.cc-btn.is-disabled,
+.cc-btn:disabled {
+  color: var(--ink-faint);
+  background: rgba(20, 17, 26, 0.6);
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.cc-btn.is-disabled .cc-btn__caret,
+.cc-btn:disabled .cc-btn__caret {
+  opacity: 0;
+}
+
+.cc-btn.is-hidden {
+  display: none;
+}
+
+.cc-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* --------------------------------------------------------------------------
+   Segmented controls, toggles, sliders
+   -------------------------------------------------------------------------- */
+
+.cc-seg {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.cc-seg__btn {
+  flex: 1 1 0;
+  padding: var(--space-1) var(--space-2);
+  background: var(--plate-sunk);
+  color: var(--ink-dim);
+  border: var(--line) solid var(--edge-low);
+  border-top-color: rgba(255, 226, 178, 0.22);
+  font: inherit;
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.cc-seg__btn:hover {
+  color: var(--accent-hot);
+}
+
+.cc-seg__btn.is-on {
+  background: rgba(255, 180, 90, 0.16);
+  color: var(--accent-hot);
+  border-color: var(--accent-deep);
+  border-top-color: var(--edge-hi);
+}
+
+.cc-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--ink-dim);
+  font: inherit;
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  cursor: pointer;
+}
+
+.cc-toggle__box {
+  /* Was 1.15em. An em-sized box is a fraction of a texel at any size the ramp
+     can be set at, and the reset makes it border-box, so the lit fill inside a
+     1px border was under two pixels of actual colour. Four texels square is
+     one bitmap cell short of the cap height beside it. */
+  width: calc(var(--px) * 4);
+  height: calc(var(--px) * 4);
+  border: var(--line) solid var(--edge);
+  background: var(--plate-sunk);
+  box-shadow: inset 0 0 0 var(--px) rgba(0, 0, 0, 0.5);
+}
+
+.cc-toggle__text {
+  filter: var(--crisp);
+}
+
+.cc-toggle.is-on {
+  color: var(--accent-hot);
+}
+
+.cc-toggle.is-on .cc-toggle__box {
+  background: var(--accent);
+  border-color: var(--accent-hot);
+  box-shadow: inset 0 0 0 var(--px) rgba(0, 0, 0, 0.45);
+}
+
+.cc-range {
+  width: 100%;
+  height: calc(var(--px) * 6);
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* The filled portion is drawn into the track background from `--fill`, which
+   Menus.ts writes alongside the value text. Without it the track was empty on
+   both sides of the thumb and the only readout of the setting was the numeral
+   in the corner — the control did not look like it had a value at all. */
+.cc-range::-webkit-slider-runnable-track {
+  height: calc(var(--px) * 2);
+  background:
+    linear-gradient(90deg, var(--accent-deep) 0 var(--fill, 0%), rgba(0, 0, 0, 0) var(--fill, 0%)),
+    var(--plate-sunk);
+  border: var(--line) solid var(--edge-low);
+  border-top-color: rgba(255, 226, 178, 0.20);
+}
+
+.cc-range::-moz-range-track {
+  height: calc(var(--px) * 2);
+  background:
+    linear-gradient(90deg, var(--accent-deep) 0 var(--fill, 0%), rgba(0, 0, 0, 0) var(--fill, 0%)),
+    var(--plate-sunk);
+  border: var(--line) solid var(--edge-low);
+}
+
+.cc-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: calc(var(--px) * 3);
+  height: calc(var(--px) * 6);
+  margin-top: calc(var(--px) * -2);
+  background: var(--accent);
+  border: var(--line) solid #2a1a08;
+  box-shadow: 0 0 0 var(--px) rgba(255, 224, 176, 0.5);
+}
+
+.cc-range::-moz-range-thumb {
+  width: calc(var(--px) * 3);
+  height: calc(var(--px) * 6);
+  border-radius: 0;
+  background: var(--accent);
+  border: var(--line) solid #2a1a08;
+}
+
+.cc-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  background: var(--plate-sunk);
+  color: var(--accent-hot);
+  border: var(--line) solid var(--edge-low);
+  border-top-color: rgba(255, 226, 178, 0.22);
+  border-radius: 0;
+  font: inherit;
+  font-size: var(--type-2);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+}
+
+.cc-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* --------------------------------------------------------------------------
+   Rows, key/value, bars, chips, pips, icons
+   -------------------------------------------------------------------------- */
+
+.cc-row {
+  padding: var(--space-2) var(--space-3);
+  border-left: calc(var(--px) * 2) solid transparent;
+  background: rgba(255, 255, 255, 0.012);
+}
+
+.cc-row.is-focus {
+  border-left-color: var(--accent);
+  background: rgba(255, 180, 90, 0.08);
+}
+
+.cc-row__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.cc-row__label {
+  font-size: var(--type-2);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  filter: var(--crisp);
+}
+
+.cc-row__value {
+  font-size: var(--type-2);
+  color: var(--accent);
+  letter-spacing: var(--track-1);
+  filter: var(--crisp);
+}
+
+.cc-row__note {
+  margin: var(--space-1) 0 0;
+  font-size: var(--type-1);
+  color: var(--ink-faint);
+  line-height: var(--leading);
+  filter: var(--crisp);
+}
+
+/* A status line whose separators are decoration rather than text. Built by
+   Menus.facts; see that method for the wrap this exists to stop.
+
+   The mark lives in the row's own gutter: --label-gap before it from the flex
+   gap, --label-gap after it from this margin, so a joint is one character of
+   air, the mark, and one character of air, at every step of the --px ladder.
+   The row gap is zero because the line box already carries --leading.
+
+   `\00B7` rather than a literal, because this file is read and rewritten by
+   tools whose encoding is not this file's business. --ink-faint is the same
+   token the three lines that use this were already set in, so the mark is not
+   louder than the facts it separates. */
+.cc-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--label-gap);
+}
+
+.cc-facts__item[data-sep]::before {
+  content: '\00B7';
+  margin-right: var(--label-gap);
+  color: var(--ink-faint);
+}
+
+/* `--label-gap`, not `--space-3`. A key/value row is two text runs on one line
+   and the gap is the only thing between them, so it is the label rule and not
+   the spacing ramp that applies. At --space-3 the pair was 4 texels apart, and
+   `space-between` only holds them further apart while the row has slack: at
+   2560x1440 the loadout column had none and MAGAZINE█12 / 12, RESERVE█INFINITE
+   and ALT-FIRE█Judgment Fan all collapsed onto the minimum. */
+.cc-kv {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--label-gap);
+  padding: var(--px) 0;
+  border-bottom: var(--line) dotted rgba(196, 176, 138, 0.16);
+}
+
+.cc-kv__k {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  color: var(--ink-faint);
+  white-space: nowrap;
+  filter: var(--crisp);
+}
+
+.cc-kv__v {
+  font-size: var(--type-2);
+  color: var(--ink);
+  text-align: right;
+  /* A flex child's default `min-width: auto` is its min-content, so a value too
+     long for its row pushed the row wider than the column instead of wrapping,
+     and whatever clipped the column then cut the value in half. With the type
+     set a texel per cell these rows are half again as wide as they were, so the
+     case is no longer rare: INFINITE, AMMUNITION and the alt-fire lockup all
+     hit it on the LOADOUT screen at 1920x1080. */
+  min-width: 0;
+  overflow-wrap: anywhere;
+  filter: var(--crisp);
+}
+
+.cc-bar {
+  position: relative;
+  height: calc(var(--px) * 3);
+  background: var(--plate-sunk);
+  border: var(--line) solid var(--edge-low);
+  border-top-color: rgba(255, 226, 178, 0.18);
+  overflow: hidden;
+}
+
+.cc-bar__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--fill, 0%);
+  /* Flat with a lit top band, rather than a ramp along the bar. A 90deg ramp
+     put a different colour in every column of the fill, so the one element in
+     the UI whose whole job is to be read by length was also the one drawing a
+     per-output-pixel gradient. */
+  background: var(--accent-deep);
+  box-shadow: inset 0 var(--px) 0 0 var(--accent);
+  transition: width var(--dur-2) var(--ease);
+}
+
+.cc-bar__fill--inc {
+  background: #4b7d2f;
+  box-shadow: inset 0 var(--px) 0 0 var(--good);
+}
+
+.cc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--px) var(--space-2);
+  border: var(--line) solid var(--edge);
+  color: var(--ink-dim);
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+}
+
+.cc-pips {
+  display: inline-flex;
+  gap: var(--px);
+}
+
+.cc-pip {
+  width: calc(var(--px) * 3);
+  height: calc(var(--px) * 3);
+  background: var(--plate-sunk);
+  border: var(--line) solid var(--edge);
+}
+
+.cc-pip.is-on {
+  background: var(--shard);
+  border-color: #e0ccff;
+}
+
+/* ICON SIZES ARE IN WHOLE CSS PIXELS, NOT EMS, AND THE NUMBERS ARE NOT FREE.
+ *
+ * An icon is a generated sprite cut out of the atlas, encoded at 3x and painted
+ * with `background-size: contain; image-rendering: pixelated` (see
+ * src/render/IconSheet.ts). Nearest sampling into a box that is not a whole
+ * multiple of the SOURCE sprite drops whole rows and columns out of the
+ * artwork — the same fault as any fractional scale on pixel art — and an
+ * em-based size is a fraction of a pixel at every step of the ramp, so every
+ * icon in the menus was being resampled.
+ *
+ * A size is safe when it is (a) a whole multiple of the source sprite and (b) a
+ * whole number of world texels at both integer upscales, i.e. a multiple of 6
+ * CSS pixels. The sigil, relic and meta sprites are 24x24, so 24, 48 and 72
+ * satisfy both. The remaining families do not have a size in common with them:
+ *
+ *   sig_ relic_ meta_   24x24   ->  24, 48, 72
+ *   status_               16x16   ->  48, 96
+ *   icon_                 32x32   ->  96
+ *   pickup_               14x14 / 16x16 / 12x12
+ *
+ * NEEDS OWNER: there is no single box that is an integer scale of all of them,
+ * so the small icons below are sized on the 24-grid and the 16x16 and 32x32
+ * families are still resampled at it. The fix belongs in IconSheet.ts, which
+ * should pad every cut-out to one source size (32x32 covers the largest) before
+ * encoding, at which point one size is exact for the whole set. */
+.cc-icon {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  display: block;
+}
+
+.cc-icon--tiny { width: 24px; height: 24px; }
+.cc-icon--big { width: 48px; height: 48px; }
+
+/* The one icon on the card is the item's identity, and it was 2.4em — about
+   24px — adrift in a band roughly 100px deep on a 350px card, while rarity got
+   three simultaneous encodings (the word, the edge, the pip ladder) for the
+   same information. At 72px it is a 3x scale of the 24x24 sigil sprite, which
+   is exactly the size the sheet already encodes it at, so this is the one size
+   in the product where the artwork is painted 1:1 with its own bitmap. */
+.cc-icon--card { width: 72px; height: 72px; }
+
+.cc-icon--wep { width: 48px; height: 48px; }
+.cc-icon--sig { width: 24px; height: 24px; }
+.cc-icon--meta { width: 24px; height: 24px; }
+.cc-icon--chip { width: 24px; height: 24px; }
+.cc-icon--coin { color: var(--crowns); }
+
+/* --------------------------------------------------------------------------
+   Scrollers — lists scroll inside their own box, the page never does.
+
+   `.cc-scroll` used to live here: `overflow-y: auto` plus a 3-texel
+   `::-webkit-scrollbar` in --accent-deep. It is GONE, and it is worth saying
+   why rather than just deleting it, because it looked like the affordance this
+   product had and it never was one.
+
+   Measured on this Chrome, `offsetWidth - clientWidth` on every element that
+   carried it is 0 — the browser composites overlay scrollbars, so those three
+   rules painted nothing, and at rest is the only state a capture, a gate or a
+   player opening a panel ever sees. Nine lists wore the class and every one of
+   them cut its content with no mark of any kind: 476 text leaves across twelve
+   resolutions and nine screens. On a machine where the rules DO paint, they
+   would have drawn a second bar beside the real one.
+
+   Every list that scrolls now sits in a `.cc-port` (menus.css), which draws a
+   caret at each end and a position bar sized to the visible fraction, all in
+   the DOM where they cannot be composited away. Nothing references `.cc-scroll`
+   any more, so keeping it would be a fourth instance of the registered-and-
+   never-referenced defect this project keeps finding.
+   -------------------------------------------------------------------------- */
+
+/* --------------------------------------------------------------------------
+   Notice toast
+   -------------------------------------------------------------------------- */
+
+.cc-notice {
+  position: absolute;
+  top: var(--space-4);
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  background: var(--plate-2);
+  border: var(--line) solid var(--danger);
+  border-top-color: rgba(255, 180, 160, 0.7);
+  color: #ffd8cf;
+  font-size: var(--type-2);
+  letter-spacing: var(--track-1);
+  max-width: 60vw;
+  z-index: 60;
+  pointer-events: none;
+}
+
+.cc-notice.is-open {
+  display: flex;
+}
+
+/* No `font-weight: 700`: CinderMono has one weight, and asking for a second
+   made Chrome dilate the outline into a synthetic bold. Colour alone carries
+   the mark, which is what it was doing anyway. */
+.cc-notice__mark {
+  color: var(--danger);
+}

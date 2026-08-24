@@ -1,0 +1,61 @@
+/** The worst directions on one marker's boundary, and what they are losing to. */
+import { chromium } from 'playwright';
+import { assertServedBuild, assertBuildIsFresh } from './served.mjs';
+const URL_BASE = process.argv[2] ?? 'http://127.0.0.1:4173';
+assertBuildIsFresh();
+console.log(`measuring ${await assertServedBuild(URL_BASE)} at ${URL_BASE}`);
+const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const p = await b.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
+await p.goto(URL_BASE, { waitUntil: 'networkidle', timeout: 60000 });
+await p.waitForFunction(() => window.__cinder?.debugApi?.ready?.() === true, null, { timeout: 120000 });
+await p.mouse.click(960, 540); await p.waitForTimeout(300);
+await p.evaluate(() => { const g = window.__cinder; g.debugApi.startRun('CINDER-TEST-01'); g.debugApi.godMode(true); });
+await p.waitForTimeout(600);
+await p.evaluate(() => window.__cinder.debugApi.jumpToBoss('foundry'));
+await p.waitForTimeout(1600);
+const out = await p.evaluate(() => {
+  const g = window.__cinder, api = g.debugApi;
+  const room = g.world.room;
+  for (const en of g.world.enemies) if (!en.isBoss) { en.x = -50; en.y = -50; }
+  const bi = g.world.enemies.findIndex((e) => e.isBoss);
+  if (bi >= 0) api.placeEnemy(bi, room.width / 2, room.height / 2 - 9);
+  api.spawnEnemyAt('spitter', room.width / 2, room.height / 2);
+  const index = g.world.enemies.length - 1;
+  api.placeEnemy(index, room.width / 2, room.height / 2);
+  api.holdTelegraph(0.75, 0.15, { shape: 'edge', index });
+  const owner = g.world.enemies[index];
+  for (const other of g.world.enemies) if (other !== owner && other.state === 'telegraph') other.setState('idle');
+  g.camera.snapTo(owner.x, owner.y);
+  const redraw = () => { g.scene.draw(g.world, g.camera, 0); g.scene.finish(g.camera); };
+  const shot = () => g.pipeline.captureFrame(g.scene.scene, g.camera.camera).data.slice();
+  redraw(); const A = shot();
+  api.hideTelegraphs(true); redraw(); const B = shot();
+  api.hideTelegraphs(false); redraw();
+  const lin = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const rel = (d, i) => 0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2]);
+  const wcag = (a, c) => (Math.max(a, c) + 0.05) / (Math.min(a, c) + 0.05);
+  const W = g.pipeline.size.cssWidth, H = g.pipeline.size.cssHeight;
+  const p0 = api.project(owner.x, owner.y, 0.06);
+  const px1 = api.project(owner.x + 1, owner.y, 0.06);
+  const py1 = api.project(owner.x, owner.y + 1, 0.06);
+  const cx = p0[0] * W, cy = p0[1] * H, sx = (px1[0] - p0[0]) * W, sy = (py1[1] - p0[1]) * H;
+  const st = api.ringStroke();
+  const lo = 1 - (st.core + st.rim) / (st.cell / 2), hi = 1.12;
+  const BINS = 360; const best = new Array(BINS).fill(null);
+  for (let i = 0, q = 0; i < A.length; i += 4, q++) {
+    if (A[i] === B[i] && A[i + 1] === B[i + 1] && A[i + 2] === B[i + 2]) continue;
+    const x = q % W, y = H - 1 - ((q / W) | 0);
+    const wdx = (x - cx) / sx, wdy = (y - cy) / sy;
+    const rad = Math.hypot(wdx, wdy);
+    if (rad < 0.75 * lo || rad > 0.75 * hi) continue;
+    const mk = rel(A, i), fl = rel(B, i);
+    const c = wcag(mk, fl);
+    const bin = (((Math.atan2(wdy, wdx) * BINS) / (Math.PI * 2) + BINS + 0.5) | 0) % BINS;
+    if (!best[bin] || c > best[bin].c) best[bin] = { c: +c.toFixed(2), mk: +mk.toFixed(3), fl: +fl.toFixed(3), rad: +rad.toFixed(3) };
+  }
+  const rows = best.map((v, i) => (v ? { bin: i, ...v } : null)).filter(Boolean);
+  rows.sort((a, c) => a.c - c.c);
+  return { inked: rows.length, worst: rows.slice(0, 12), median: rows[rows.length >> 1], strokeBand: [+lo.toFixed(3), hi] };
+});
+console.log(JSON.stringify(out, null, 2));
+await b.close();

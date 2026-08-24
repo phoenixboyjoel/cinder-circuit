@@ -1,0 +1,18 @@
+# docs/ is 51 MB of captured screenshots and would be uploaded on every deploy
+# for no reason — nothing in it is read by a build.
+docs/
+
+# Rebuilt on the server; uploading it would just be overwritten.
+dist/
+
+node_modules/
+.vite/
+*.local
+
+# NOT excluded, deliberately: tests/ and tools/.
+#
+# `npm run build` is `tsc --noEmit && vite build`, and tsconfig.json includes
+# ["src", "tests", "tools"]. Excluding either one makes the typecheck silently
+# stop covering what it claims to cover — which is the same class of failure
+# this project has spent several rounds removing from its instruments. They add
+# about 4 MB to the upload and they keep the deploy honest.

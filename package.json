@@ -1,0 +1,47 @@
+{
+  "name": "cinder-circuit",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "CINDER CIRCUIT — a 2.5D top-down action roguelite for the browser.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:fast": "vite build",
+    "preview": "vite preview --port 4173",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --ext .ts",
+    "capture": "node tools/capture.mjs",
+    "playthrough": "node tools/playthrough.mjs",
+    "metrics": "node tools/visual-metrics.mjs",
+    "audit:surfaces": "node tools/layer-audit.mjs",
+    "audit:figure": "node tools/figure-ground.mjs",
+    "audit:grid": "node tools/pixel-grid.mjs",
+    "audit:camera": "node tools/camera-fit.mjs",
+    "audit:fire": "node tools/offscreen-fire.mjs",
+    "audit:repeat": "node tools/repeat-audit.mjs",
+    "audit:clip": "node tools/sprite-clip.mjs",
+    "audit:decor": "node tools/decor-salience.mjs",
+    "audit:edges": "node tools/edge-rule.mjs",
+    "audit:telegraph": "node tools/telegraph-contrast.mjs",
+    "gates": "node tools/layer-audit.mjs && node tools/figure-ground.mjs && node tools/pixel-grid.mjs && node tools/visual-metrics.mjs && node tools/camera-fit.mjs && node tools/offscreen-fire.mjs && node tools/repeat-audit.mjs && node tools/sprite-clip.mjs && node tools/telegraph-contrast.mjs && node tools/decor-salience.mjs && node tools/edge-rule.mjs",
+    "verify": "npm run test && npm run build && node tools/playthrough.mjs && npm run gates"
+  },
+  "dependencies": {
+    "three": "^0.171.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.2.0",
+    "@types/three": "^0.171.0",
+    "eslint": "^9.17.0",
+    "jsdom": "^29.1.1",
+    "playwright": "^1.49.1",
+    "pngjs": "^7.0.0",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.19.0",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  }
+}

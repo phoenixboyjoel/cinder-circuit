@@ -1,0 +1,1609 @@
+/*
+ * CINDER CIRCUIT - run HUD.
+ *
+ * Grimy machine-cathedral: dark stamped plates with a single lit pixel along the
+ * top and left edge, brass/amber accents, hard corners (2px max), and a scanline
+ * dither baked into every plate with a repeating-linear-gradient. Nothing here is
+ * glassy and nothing is round.
+ *
+ * Every colour that carries meaning is injected by HUD.ts from src/art/palette.ts
+ * (--ui-flux, --ui-crowns, --hostile, ...) or from src/content/districtData.ts
+ * (--accent, --deep, --glow), so all three districts share this one layout.
+ * Three are exceptions and each says so where it is declared, because
+ * palette.ts has no entry for any of them: --ui-vital and --ui-vital-low are
+ * still pushed by HUD.ts, out of constants that live in HUD.ts rather than in
+ * the palette, and --ui-dash is declared here and nowhere else.
+ *
+ * Sizing is driven by a single --u unit derived from vmin, so the whole HUD
+ * keeps step with the scene. The pixel pipeline picks its integer upscale from
+ * the viewport height - round(h / 360), see PixelPipeline.resize - and --u is a
+ * fixed fraction of that same axis, so the two grow together instead of the art
+ * pulling away from the readouts as the window gets bigger.
+ */
+
+.cc-hud {
+  /* One unit rules the layout, and it has to keep step with that upscale or the
+     HUD shrinks against the art every time the window grows. Measured on this
+     build with playwright: --u resolves to 11.52px at 1366x768 and 16.2px at
+     1920x1080, where the pipeline runs at 2x and 3x - so 1.5vmin already tracks
+     the canvas to within the pipeline's own rounding, and the old comment here
+     claiming ~10.4px at 1366x768 was simply wrong.
+
+     What was NOT tracking was the ceiling. It read 18px, and the first place
+     that bound was 2560x1440, where 1.5vmin wants 21.6px: measured across
+     1366x768 -> 2560x1440 the canvas doubled, from 2x to 4x, while the bottom
+     bar grew only 38.19px -> 58.56px, a factor of 1.53. Every plate, numeral
+     and gauge in the HUD therefore came out visibly smaller against the world
+     on a 1440p monitor than on a 768p one, and worse the higher you went.
+
+     34px is a runaway guard and nothing else. 1.5vmin does not reach it until
+     the short axis passes 2267px, which is past the 2160px of a 4K panel, so
+     on any display this game will meet the unit is now pure 1.5vmin.
+
+     None of that is needed any more, and the reasoning above is left standing
+     because the conclusion it reached is the one this line now states exactly
+     instead of approximately. 1.5vmin was an attempt to track the pipeline's
+     integer upscale through the viewport; --px IS that upscale, so the unit can
+     simply be a whole number of world texels and stop tracking anything. Six
+     texels lands within a pixel of what 1.5vmin measured on both of the
+     resolutions the old comment cites — 12px against 11.52 at 1366x768, 18px
+     against 16.2 at 1920x1080 — and unlike 1.5vmin it is exact at every scale
+     above and below them, so every plate, gap and gauge in the HUD is now a
+     whole number of texels rather than a fraction that happened to be close. */
+  --u: calc(var(--px) * 6);
+  --pad: calc(var(--px) * 7);
+
+  /* The bottom bar is one instrument cluster, so its four plates share one
+     width. They did not: DASH and FLUX floored at 9.5u, AMMO carried an 11.5u
+     min-width exception of its own, and the relic had no floor at all, so
+     measured at 1366x768 it came out 134.58px purely because that is how wide
+     the words "Cinder Pulse" set - which also meant picking up a different
+     relic slid every other plate in the bar sideways. 12.25u clears the widest
+     content any of the four can actually produce, so all four sit at exactly
+     --seg-w and none of them is ever pushed past it by its own text. Measured
+     at 1366x768, in u: the relic lockup with the longest of the three relic
+     names is 11.68u; ammo showing "ammo 32 / 160" is 11.5u; and the widest of
+     the lot is ammo mid-reload, "reload 12 / 999" at 12.028u, which is the one
+     that made a flat 12u not quite enough.
+
+     Re-derived in texels, and the same requirement now costs more, because
+     the HUD is set on the type ramp rather than on --u and its text is a
+     little over half again as wide. Measured at 1920x1080 the widest of the
+     four is still the relic lockup: its icon plate, a gap and "CINDER PULSE"
+     at one texel of tracking come to 110 texels once that gap is 2 rather than
+     3 (see .cc-relic). 110 is also exactly 10 more than the gauge track below,
+     which is two 4-texel paddings and two 1-texel borders — so the track can be
+     a multiple of four AND fill its plate, and none of the four is pushed past
+     --seg-w by its own contents, which is the property the paragraph above
+     exists to protect.
+
+     110 is a ceiling as well as a floor, and the ceiling is what fixes it
+     there. At 1920x1080 the whole bottom edge has 640 texels: 7 of pad, the
+     bar, a gap, the weapon cluster's 164, and 7 of pad again. Four plates of
+     112 plus their gaps came to 460 and overran the weapon cluster by two
+     pixels; 110 comes to 452 and leaves four texels of air. */
+  --seg-w: calc(var(--px) * 110);
+
+  /* Plate material. */
+  --plate-a: rgba(30, 25, 37, 0.86);
+  --plate-b: rgba(10, 9, 14, 0.93);
+  /* The single fill the two above used to be interpolated between. See
+     :where(.cc-hud) .cc-plate for why a translucent ramp cannot stay. */
+  --plate-flat: rgba(22, 18, 28, 0.90);
+  --lit: rgba(255, 238, 200, 0.32);
+  --lit-soft: rgba(255, 238, 200, 0.15);
+  --shade: rgba(0, 0, 0, 0.86);
+  --ink: #07060b;
+  /* Red 0xe2 = 226 is one of the 26 channel levels that do not survive the
+     `--crisp` threshold's colour round trip — see the ink block in base.css for
+     the mechanism. It cost the seven crisped HUD readouts set in this colour a
+     one-pixel halo each and 3.6-11% off-grid, measured by tools/pixel-grid.mjs,
+     while the elements beside them in --accent and --text-dim read 0.0%. 0xe3
+     survives. One part in 255 of one channel; the constraint is the point. */
+  --text: #e3dacb;
+  --text-dim: #8f869a;
+  --text-faint: #625a70;
+
+  /* District tint - overwritten every frame by HUD.ts. */
+  --accent: #ffb347;
+  --deep: #1c1a20;
+  --glow: #8fd44a;
+
+  /* palette.ts constants - written once at construction by HUD.ts. */
+  --ui-hp-low: #ff6b52;
+  --ui-flux: #53c9e8;
+  --ui-crowns: #f0c04a;
+  --ui-shard: #b98cf0;
+  --hostile: #ff4d4d;
+  --hazard: #ffc74a;
+  --brass: #b8823a;
+  --brass-lit: #e6b869;
+  --mask: #e9e1d1;
+  --mask-mid: #c9beaa;
+  --mask-shadow: #a2957f;
+  --mask-slot: #241d2e;
+  --scarf: #ae2a34;
+
+  /* The dash gauge is the one meaningful colour the districts do not get to
+     touch. It used to draw itself in --accent, and in the Flooded Foundry
+     --accent is #35d8ff while the flux fill is #53c9e8: both measure hue 192,
+     so the dash and flux gauges sitting side by side in the bottom bar came out
+     the same colour and the player could not read their dash charge apart from
+     their flux in one district out of three. This green is the widest opening
+     left in the HUD's hue circle once HP red (2), crowns gold (43), flux cyan
+     (192) and shard violet (267) are placed - it lands on 118, which is 75 off
+     crowns and 74 off flux. Unlike the tokens above it is not pushed in from
+     palette.ts, because palette.ts has no dash entry to push; a UI.dash
+     constant would be the right long-term home for it. */
+  --ui-dash: #66d962;
+  --ui-dash-dim: #4a9e47;
+
+  /* THE PLAYER'S BAR AND THE BOSS'S BAR WERE THE SAME COLOUR, and the number
+     is not close: measured off the delivered frame, the VITAL fill rendered
+     rgb(216,67,63) and the boss plate's fill rgb(213,64,64) — CIEDE2000 1.33,
+     under the ~2.3 that is a just-noticeable difference at all. Two full-width
+     bars, one at each end of the same glance across the top of the frame, in a
+     colour the eye cannot tell apart.
+
+     RED IS THE ENEMY'S, EVERYWHERE ELSE ALREADY. HOSTILE.body draws every
+     hostile projectile, .cc-boss-title and .cc-combat-num are both --hostile,
+     and the hazard language is the amber-white beside it. The player's bar was
+     the one element in the HUD painting the enemy's colour, so the player is
+     what moves.
+
+     Green, and specifically hue 140 rather than the dash gauge's 118. The two
+     are the only greens in the HUD and they are not the same green: measured,
+     dE00 8.6 against --ui-dash and 10.0 against --ui-dash-dim, which is four
+     times a JND, and they never share a shape, a size or a corner. Against the
+     boss fill it measures dE00 71.8, hue 140 apart, with more than twice the
+     relative luminance (0.394 against 0.182) — the review's own point is that
+     peripheral vision runs on luminance, and the old pair differed by 0.008.
+
+     The empty end is ORANGE, not the red it used to bleed toward, for the same
+     reason the full end moved: a player at 15% HP whose bar has gone red is
+     back to the defect at the exact moment it costs most. #ff9a33 measures
+     hue 30, which is 30 off --hostile, and the critical state is carried by
+     the flash on .cc-vitals[data-crit='1'] as well as by the colour.
+
+     A straight RGB lerp between these two never crosses the neutral axis — at
+     the halfway point it is (159,172,78), hue 68, saturation 0.55 — so the bar
+     runs green through yellow to orange without a muddy step. That is the only
+     reason this can stay a two-stop ramp.
+
+     Like --ui-dash above, and unlike everything in the block before it, these
+     are not pushed in from palette.ts: UI.hp is the colour of a health PICKUP
+     in the world and of `heal` in the menus, and those are not this. See the
+     NEEDS OWNER note in the round report — UI.vital belongs in palette.ts, and
+     the pickup that still paints itself UI.hp is now the only red thing in the
+     game that is friendly. */
+  --ui-vital: #3fbf6a;
+  --ui-vital-low: #ff9a33;
+
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+  contain: layout style;
+  /* Reads the token instead of repeating the stack. The literal copy that used
+     to live here is the reason the HUD numerals and the menus could be set in
+     different faces at all: two copies of one stack drift, and the whole point
+     of CinderMono is that every glyph in the DOM comes from one typeface the
+     project controls. The var() fallback keeps this rule self-contained the way
+     the rest of the file is — if base.css ever fails to load, font-family stays
+     valid rather than collapsing to the initial serif. */
+  font-family: var(--cc-font, 'CinderMono', ui-monospace, 'DejaVu Sans Mono', 'Courier New', monospace);
+  font-variant-numeric: tabular-nums;
+  /* The HUD used to set its own type off --u, which meant every readout in the
+     game was sized by a layout unit rather than by the type ramp — thirteen
+     different multipliers between 0.78u and 2u, none of which put a glyph cell
+     on a whole pixel let alone a whole texel. It reads base.css's ramp now, the
+     same one the menus read, so there is one set of type sizes in the product.
+     Everything that was under 1.5u is one cell per texel; the boss banner, the
+     only thing that was 2u, is two. */
+  font-size: var(--type-1);
+  /* 1.5 is 12 texels at every step of the ramp. 1.08 was 8.64 texels at
+     --type-1, so a second line of HUD text started two thirds of a texel off
+     the grid the first one landed on. */
+  line-height: var(--leading);
+  color: var(--text);
+  /* The drop shadow used to be declared here, on the root, so it inherited into
+     every readout in the HUD. It cannot stay there, because it is what stops
+     the crisping threshold below from working: the threshold acts on alpha, and
+     an opaque shadow sitting one texel under a glyph lifts the glyph's own
+     partial-coverage edge pixels over the threshold, so they survive as a
+     COLOUR blend between ink and shadow rather than being cut away. Measured on
+     the settings heading at 1920x1080 that turned a 6-texel stem into 5 solid
+     pixels with two blended columns beside it — off-grid by exactly the amount
+     the shadow bled.
+     Every text node in this HUD except the banner and the tutorial sits on a
+     plate, which is contrast enough on its own; those two float over the world
+     and keep the shadow (and, being uncrisped, are allowed to). */
+  /* CinderMono ships one weight. See base.css: font-weight: 700 on it made
+     Chrome dilate the outline into a synthetic bold and wrecked the raster. */
+  font-synthesis: none;
+}
+
+.cc-hud * {
+  box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.cc-hud--off { display: none; }
+
+/* A glyph cell that is showing a real icon has no text to size it.
+   These spans sized themselves from their two-letter monogram, so the moment
+   the monogram was replaced by an atlas icon they collapsed to zero width and
+   the relic plate rendered as an empty box. An icon needs its own box. */
+:where(.cc-hud) .cc-icon-glyph[data-icon],
+:where(.cc-hud) .cc-relic-glyph[data-icon],
+:where(.cc-hud) .cc-chip-glyph[data-icon] {
+  display: block;
+  width: calc(var(--px) * 9);
+  height: calc(var(--px) * 9);
+}
+
+:where(.cc-hud) .cc-chip-glyph[data-icon] {
+  width: calc(var(--px) * 6);
+  height: calc(var(--px) * 6);
+}
+
+/* Dimmed behind a blocking modal. A settings panel that stops the game had the
+   live health bar, the weapon plate, the district panel and the boss title all
+   burning at full brightness around it, with the plate's ends protruding into
+   them. A modal that takes the game away should own the screen. The map
+   overlay deliberately does NOT set this: it is designed to be read without
+   stopping the fight. */
+.cc-hud--behind-modal {
+  opacity: 0.28;
+  transition: opacity var(--dur-2, 140ms) linear;
+}
+
+/* ----------------------------------------------------------------- material */
+
+/* Scoped to `.cc-hud`, via `:where()` so the scope costs no specificity.
+   These three class names (`cc-plate`, `cc-chip`, `cc-label`) also exist in
+   base.css for the menus, and this file is bundled last — unscoped, the rules
+   below won the cascade everywhere and then failed var() substitution, because
+   every token they use is declared on `.cc-hud`. An invalid var() takes the
+   whole declaration to its initial value, so menu plates silently lost their
+   background entirely.
+
+   The scope must be `:where()` and not a plain descendant combinator: at
+   (0,2,0) this rule outranks `.cc-tr` and `.cc-tl` and forces `position:
+   relative` onto both clusters, at which point `.cc-tr` lays out in normal
+   flow at the full viewport width and paints its plate across the top of the
+   screen on top of the health readout. */
+:where(.cc-hud) .cc-plate {
+  position: relative;
+  background:
+    linear-gradient(180deg,
+      rgba(255, 255, 255, 0.05) 0 var(--px),
+      rgba(255, 255, 255, 0) var(--px)),
+    /* THE DITHER IS ONE TEXEL ON, TWO TEXELS OFF. It was 1px on, 2px off, a
+       three-CSS-pixel period — so at 1920x1080 the plates were textured three
+       times finer than the smallest mark in the art behind them, and the
+       stripe did not even survive the trip to the screen: a 1px repeat under
+       any browser zoom or fractional device pixel ratio resamples into a
+       smear. Stated in texels it is exactly the scanline the world could draw
+       itself, and it holds its shape at every scale. */
+    repeating-linear-gradient(0deg,
+      rgba(0, 0, 0, 0.26) 0 var(--px),
+      rgba(0, 0, 0, 0) var(--px) calc(var(--px) * 3)),
+    /* Nothing more. The fill is the background-COLOUR below, not a gradient
+       layer: where it used to be a 158deg ramp between --plate-a and
+       --plate-b, two faults were stacked — a diagonal ramp changes colour
+       along x, and a TRANSLUCENT gradient of any angle is dithered by Skia at
+       one pixel in both axes, which stays true even when both of its stops are
+       the same colour. Measured behind the HP numerals at 1920x1080, a
+       one-stop translucent gradient still alternated 22,18,26 and 23,18,26 at
+       every pixel across the plate. The tonal fall is now the two inset bands
+       in the box-shadow. */
+    none;
+  background-color: var(--plate-flat);
+  border: var(--px) solid var(--shade);
+  border-top-color: var(--lit);
+  border-left-color: var(--lit-soft);
+  /* Hard corners. A 2px radius is a two-thirds-of-a-texel arc at 1920x1080:
+     antialiased by construction, and the only curve in a UI whose own header
+     says nothing here is round. */
+  border-radius: 0;
+  box-shadow:
+    0 var(--px) 0 rgba(0, 0, 0, 0.7),
+    /* The lit-to-shadow fall the ramp used to carry, as two hard bands. */
+    inset 0 var(--px) 0 0 rgba(255, 238, 200, 0.12),
+    inset 0 calc(var(--px) * -3) 0 0 rgba(0, 0, 0, 0.34);
+}
+
+/* Stamped rivet in the top-left corner of each plate. */
+:where(.cc-hud) .cc-plate::after {
+  content: '';
+  position: absolute;
+  /* The rivet is one texel square, on a texel. It was 2x2 CSS px at a
+     0.28u offset, so at 1920x1080 it was a two-thirds-of-a-texel dot placed
+     4.5px from the corner: sub-texel detail at a sub-texel offset. */
+  left: calc(var(--px) * 2);
+  top: calc(var(--px) * 2);
+  width: var(--px);
+  height: var(--px);
+  background: var(--brass);
+  opacity: 0.75;
+}
+
+:where(.cc-hud) .cc-label {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+/* Generic bar track / fill. */
+.cc-track {
+  position: relative;
+  overflow: hidden;
+  background:
+    repeating-linear-gradient(90deg,
+      rgba(255, 255, 255, 0.05) 0 var(--px),
+      rgba(255, 255, 255, 0) var(--px) calc(var(--px) * 6)),
+    linear-gradient(180deg, #14111b, #0a0810);
+  border: var(--px) solid var(--shade);
+  border-top-color: var(--lit-soft);
+  border-radius: 0;
+}
+
+.cc-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  background: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.3) 0 var(--px),
+      rgba(255, 255, 255, 0) var(--px)), var(--accent);
+  box-shadow: inset calc(var(--px) * -1) 0 0 rgba(0, 0, 0, 0.6);
+}
+
+/* THE CRISPING SET. See --crisp in base.css for what the filter does and for
+   the one piece of markup it still needs; a dangling url() filter is treated as
+   `filter: none`, so this is inert until that markup exists and correct after.
+   Only leaves whose entire painted output is glyphs are listed: an alpha
+   threshold over a translucent plate snaps it to opaque, and over a hairline
+   border at 0.34 alpha deletes it. Each of these was checked at runtime for a
+   background, a border, a box-shadow, a text-shadow, a generated ::before or
+   ::after and an SVG child before being added. */
+.cc-hp-cur,
+.cc-hp-max,
+.cc-room-num,
+.cc-crowns-num,
+.cc-combat-num,
+.cc-district,
+.cc-ammo-mag,
+.cc-ammo-sep,
+.cc-ammo-res,
+.cc-relic-name,
+.cc-wpn-name,
+.cc-alt-name,
+.cc-alt-cost,
+.cc-prompt-text,
+:where(.cc-hud) .cc-label,
+.cc-gauge-label,
+.cc-gauge-value,
+.cc-key {
+  filter: var(--crisp);
+}
+
+/* The two clusters that float over the world instead of standing on a plate.
+   They keep the drop shadow the root used to hand out, and therefore do not
+   join the crisping set above — legibility over an arbitrary frame of the game
+   is worth more here than a hard edge. */
+.cc-banner,
+.cc-tut {
+  text-shadow: 0 var(--px) 0 rgba(0, 0, 0, 0.95);
+}
+
+/* ----------------------------------------------------------------- clusters */
+
+.cc-tl {
+  position: absolute;
+  left: var(--pad);
+  top: var(--pad);
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--px) * 3);
+  align-items: flex-start;
+}
+
+.cc-tr {
+  position: absolute;
+  right: var(--pad);
+  top: var(--pad);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(var(--px) * 1);
+  padding: calc(var(--px) * 3) calc(var(--px) * 4);
+  min-width: calc(var(--px) * 72);
+}
+
+/* ----------------------------------------------------------------- top-left */
+
+.cc-vitals {
+  display: flex;
+  align-items: stretch;
+  gap: calc(var(--px) * 4);
+  padding: calc(var(--px) * 3);
+  padding-right: calc(var(--px) * 5);
+}
+
+.cc-portrait {
+  position: relative;
+  width: calc(var(--px) * 19);
+  height: calc(var(--px) * 21);
+  flex: 0 0 auto;
+  background: linear-gradient(180deg, #1a1522, #0d0b13);
+  border: var(--px) solid var(--shade);
+  border-top-color: var(--lit-soft);
+  border-radius: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* The Runner's ceramic mask, clip-pathed so it stays hard-edged. */
+.cc-mask {
+  position: relative;
+  width: calc(var(--px) * 13);
+  height: calc(var(--px) * 16);
+  /* Straight down rather than 152deg. The mask is clip-pathed to stay
+     hard-edged and then had a diagonal ramp painted through it, which put the
+     one piece of character art in the HUD back on a per-output-pixel gradient. */
+  background: linear-gradient(180deg, var(--mask) 0%, var(--mask-mid) 52%, var(--mask-shadow) 100%);
+  clip-path: polygon(20% 0%, 80% 0%, 100% 20%, 100% 58%, 72% 100%, 28% 100%, 0% 58%, 0% 20%);
+}
+
+.cc-mask-slot {
+  position: absolute;
+  top: 34%;
+  width: 22%;
+  height: 13%;
+  background: var(--mask-slot);
+  box-shadow: 0 0 calc(var(--px) * 2) var(--accent);
+}
+.cc-mask-slot--l { left: 16%; }
+.cc-mask-slot--r { right: 16%; }
+
+/* A scarf notch under the mask so the portrait reads as the Runner. */
+.cc-portrait::after {
+  content: '';
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: calc(var(--px) * 1);
+  height: calc(var(--px) * 2);
+  background: var(--scarf);
+  opacity: 0.85;
+}
+
+/* THE PLAYER'S HEALTH BAR SAT HALF A TEXEL LOW, and it is the same fault
+   .cc-bottom documents: a flex container centring an ODD amount of free space.
+   Measured at 1920x1080 this column is 63px tall — it stretches to the
+   portrait beside it, which is 21 texels — while its contents came to 12 + 2 +
+   6 = 20. One texel of slack, halved by `justify-content: center`, put
+   .cc-hp-head, .cc-hp-num, .cc-hp-track and .cc-hp-fill all at y = 34.5 / 76.5
+   / 79.5. Every numeral and every row of the bar in the defect this round is
+   about was rasterised across a texel boundary, at both scales (1 texel of
+   slack at 1366x768 too).
+   Three texels of gap makes the contents exactly 21 and the slack exactly
+   zero, which is a better fix than rounding it because there is nothing left
+   to round. flex-start as well, so that if the portrait or the type ramp ever
+   moves, the leftover lands at the bottom of the column in one piece instead
+   of being split in two. */
+.cc-vitals-main {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: calc(var(--px) * 3);
+  min-width: calc(var(--px) * 81);
+}
+
+.cc-hp-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(var(--px) * 5);
+}
+
+.cc-hp-num {
+  display: flex;
+  align-items: baseline;
+  letter-spacing: 0;
+}
+.cc-hp-cur { font-size: var(--type-1); color: var(--text); }
+.cc-hp-max { font-size: var(--type-1); color: var(--text-faint); }
+
+.cc-hp-track {
+  height: calc(var(--px) * 6);
+  width: calc(var(--px) * 88);
+}
+
+/* Damage trail: lags the real bar with a transition, so no per-frame writes.
+ *
+ * THIS ALREADY WORKED, and critic pass 13 recorded its absence because a still
+ * frame cannot contain it. Driven directly and sampled — 100 HP to 40 on a
+ * 258px bar — the strip between the fill's edge and the ghost's measured
+ * 154.8px at the moment of the hit, 154.5px at 120ms, 60.4px at 200ms, 19.7px
+ * at 300ms and 0 by 600ms. It is the 160ms hold plus the 420ms ease, and it is
+ * gone in well under a second, which is why no capture in docs/screenshots has
+ * one. Do not re-author it.
+ *
+ * The alpha went 0.30 -> 0.42 with the fill turning green: the strip has to
+ * separate from the fill on ONE side and the empty track on the other, and it
+ * used to be tuned against a red fill. Warm white rather than the low colour,
+ * so the strip reads as `this much was just taken` and not as a second bar. */
+.cc-hp-ghost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  background: rgba(255, 235, 210, 0.42);
+  transition: width 420ms cubic-bezier(0.2, 0, 0.1, 1) 160ms;
+}
+
+.cc-hp-fill {
+  --hp-col: var(--ui-vital);
+  background:
+    linear-gradient(180deg,
+      rgba(255, 255, 255, 0.34) 0 var(--px),
+      rgba(255, 255, 255, 0) var(--px)),
+    /* A 3px dither, not a 5px stripe. At 5px and 0.22 alpha this read as
+       roughly forty discrete segments, which invites the question "how much
+       health is one segment" — and the answer was nothing, because it is a
+       fixed-period texture that does not rescale with max HP. The quarter
+       ticks stamped over the track below are the only marks that mean
+       anything, and they do rescale. */
+    repeating-linear-gradient(90deg,
+      rgba(0, 0, 0, 0.13) 0 var(--px),
+      rgba(0, 0, 0, 0) var(--px) calc(var(--px) * 3)),
+    var(--hp-col);
+}
+
+/* Quarter ticks stamped over the bar.
+ *
+ * `calc(25% - 1px)` was wrong twice over. The 1px is a third of a texel at
+ * 1920x1080, so the tick was finer than any line in the art; and 25% of a bar
+ * whose width came out of flex layout is a fraction of a pixel, so the four
+ * ticks landed at four different sub-pixel offsets and the browser resampled
+ * each of them differently. Measured on the shipped build, this bar is 218.69px
+ * wide at 1920x1080 — ticks at 54.67, 109.34 and 164.02 — and 155.52px at
+ * 1366x768, ticks at 38.88, 77.76 and 116.64. Not one of the six is a whole
+ * pixel, let alone a whole texel.
+ *
+ * The tick is one texel now, and it can only land on one because the track
+ * below states a width that is a whole number of texels AND a multiple of
+ * four. A percentage is still the right way to say "a quarter": it is exact
+ * once the thing it is a percentage of is exact. */
+.cc-hp-track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg,
+    rgba(0, 0, 0, 0) 0 calc(25% - var(--px)),
+    rgba(0, 0, 0, 0.75) calc(25% - var(--px)) 25%);
+}
+
+.cc-hud:not([data-flash='off']) .cc-vitals[data-crit='1'] .cc-hp-fill {
+  animation: ccHpPulse 620ms steps(2, end) infinite;
+}
+@keyframes ccHpPulse {
+  0%, 100% { filter: none; }
+  50% { filter: brightness(1.6) saturate(1.3); }
+}
+
+/* ------------------------------------------------------------- status icons */
+
+.cc-status {
+  display: flex;
+  flex-direction: row;
+  gap: calc(var(--px) * 2);
+  margin-left: calc(var(--px) * 1);
+}
+
+:where(.cc-hud) .cc-chip {
+  --fam: var(--accent);
+  --p: 100%;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--px) * 13);
+  height: calc(var(--px) * 13);
+  padding: 0;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 var(--px) rgba(0, 0, 0, 0.5), 0 0 calc(var(--px) * 3) rgba(0, 0, 0, 0.6);
+}
+
+:where(.cc-hud) .cc-chip-glyph {
+  position: relative;
+  z-index: 2;
+  font-size: var(--type-1);
+  letter-spacing: 0;
+  font-weight: 700;
+  color: var(--fam);
+}
+
+/* Remaining-duration wipe, filling from the bottom. */
+:where(.cc-hud) .cc-chip-arc {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  height: var(--p);
+  background: color-mix(in srgb, var(--fam) 26%, transparent);
+  border-top: var(--px) solid color-mix(in srgb, var(--fam) 70%, transparent);
+}
+
+:where(.cc-hud) .cc-chip[data-binary='1'] .cc-chip-arc { border-top-color: transparent; }
+
+:where(.cc-hud) .cc-chip-stacks {
+  position: absolute;
+  right: var(--px);
+  bottom: 0;
+  z-index: 3;
+  font-size: var(--type-1);
+  color: var(--text);
+  background: rgba(0, 0, 0, 0.72);
+  padding: 0 var(--px);
+}
+
+/* ---------------------------------------------------------------- top-right */
+
+.cc-district {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+/* Every row here is a label and the value it names — `ROOM 1/27`,
+   `HOSTILES 3`, and the crown pip with its count, which is the same pair with
+   a glyph for a label. `gap: var(--space-2)` put 6px between them at
+   1920x1080, and tools/label-gaps.mjs read `room█1/27` as one word at a 6px
+   gap. See --label-gap in base.css: it is the face's own advance, not a
+   rhythm step. The plate is anchored to the right edge and grows leftward, so
+   the extra five texels cost nothing — measured, .cc-tr stays 98 texels wide
+   either way, because the district name is what sets its width. */
+.cc-tr-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--label-gap);
+}
+
+.cc-room-num { font-size: var(--type-1); color: var(--text); }
+
+.cc-crowns-pip {
+  display: inline-block;
+  width: calc(var(--px) * 4);
+  height: calc(var(--px) * 4);
+  background: var(--ui-crowns);
+  clip-path: polygon(0% 100%, 0% 30%, 25% 55%, 50% 12%, 75% 55%, 100% 30%, 100% 100%);
+  /* The row gap is the separation now. This margin used to add two texels on
+     top of it, which made the pip/count pair the one label/value pair in the
+     plate spaced differently from the other two. */
+}
+.cc-crowns-num { font-size: var(--type-1); color: var(--ui-crowns); }
+
+.cc-combat-num { color: var(--hostile); font-size: var(--type-1); }
+
+.cc-nohit {
+  padding: 0 calc(var(--px) * 2);
+  border: var(--px) solid color-mix(in srgb, var(--ui-crowns) 55%, transparent);
+  border-radius: 0;
+  color: var(--ui-crowns);
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.cc-fps {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  color: var(--text-faint);
+}
+
+/* --------------------------------------------------------------- boss plate */
+
+/* The boss plate is centred on the viewport, and half of an odd viewport is
+   not a texel. Measured at 1366x768: 50% is 683, the plate is 528 wide, so it
+   landed at x = 419 with --px = 2 — the plate, its title, its phase readout
+   and the whole boss health track half a texel off, in the one district where
+   1080p happens to come out even and hide it (960 - 396 = 564).
+   Same two-line pattern as `top` on .cc-tutorial and the same reason: round()
+   is Chrome 125+, and the unrounded declaration above each rounded one is what
+   the layout falls back to if it is dropped.
+   The width is rounded to an EVEN number of texels rather than to one, because
+   it is the thing translateX(-50%) halves. `min()` normally resolves to the
+   264-texel term, but a squarish viewport (800x800, say) does select 54vw, and
+   0.54 of a viewport width is not a texel either. */
+.cc-boss {
+  position: absolute;
+  left: 50%;
+  left: round(down, 50%, var(--px));
+  top: calc(var(--px) * 7);
+  transform: translateX(-50%);
+  width: min(54vw, calc(var(--px) * 264));
+  width: round(down, min(54vw, calc(var(--px) * 264)), calc(var(--px) * 2));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--px) * 1);
+  padding: calc(var(--px) * 3) calc(var(--px) * 5) calc(var(--px) * 4);
+  background:
+    repeating-linear-gradient(0deg,
+      rgba(0, 0, 0, 0.24) 0 var(--px),
+      rgba(0, 0, 0, 0) var(--px) calc(var(--px) * 3)),
+    /* Flat, and a colour rather than a one-stop gradient: a translucent
+       gradient is dithered per pixel even when both of its stops match. */
+    rgba(11, 9, 15, 0.72);
+  border-top: var(--px) solid var(--lit-soft);
+  border-bottom: var(--px) solid rgba(0, 0, 0, 0.8);
+}
+
+.cc-boss-name {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.cc-boss-title {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  color: var(--hostile);
+  opacity: 0.85;
+}
+
+.cc-boss-track {
+  position: relative;
+  width: 100%;
+  height: calc(var(--px) * 6);
+  margin-top: calc(var(--px) * 1);
+}
+
+.cc-boss-fill {
+  background:
+    linear-gradient(180deg,
+      rgba(255, 255, 255, 0.28) 0 var(--px),
+      rgba(255, 255, 255, 0) var(--px)),
+    linear-gradient(180deg, var(--hostile), color-mix(in srgb, var(--hostile) 65%, #000));
+}
+
+.cc-boss-segs { position: absolute; inset: 0; }
+
+.cc-boss-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-right: var(--px) solid rgba(0, 0, 0, 0.92);
+  box-shadow: inset calc(var(--px) * -2) 0 0 rgba(255, 238, 200, 0.1);
+}
+.cc-boss-seg[data-state='spent'] { background: rgba(0, 0, 0, 0.3); }
+/* A fixed brass, not --accent. --accent is the DISTRICT accent, so the live
+   phase segment rendered orange in the Chapel, cyan in the Foundry and violet
+   in the Ossuary — one component reading as three different components across
+   the three fights it appears in. The phase divider means the same thing
+   everywhere, so it looks the same everywhere. */
+.cc-boss-seg[data-state='live'] {
+  box-shadow: inset 0 var(--px) 0 var(--brass-lit), inset calc(var(--px) * -2) 0 0 rgba(255, 238, 200, 0.1);
+}
+
+.cc-boss-phase {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  color: var(--text-dim);
+  margin-top: calc(var(--px) * 1);
+}
+
+.cc-hud:not([data-flash='off']) .cc-boss[data-flash='1'] .cc-boss-track {
+  animation: ccBossFlash 220ms steps(2, end) 3;
+}
+@keyframes ccBossFlash {
+  0%, 100% { filter: none; }
+  50% { filter: brightness(2.1); }
+}
+
+/* ------------------------------------------------------------------- banner */
+
+.cc-banner {
+  position: absolute;
+  left: 50%;
+  top: 33%;
+  transform: translate(-50%, -50%);
+  padding: calc(var(--px) * 2) calc(var(--px) * 8);
+  font-size: var(--type-5);
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--text);
+  /* Hard stops, one texel apart at the ends, instead of a continuous 90deg
+     fade: the fade emitted a different alpha in every column of a banner that
+     spans a third of the screen. */
+  background: linear-gradient(90deg,
+    rgba(0, 0, 0, 0) 0 calc(var(--px) * 3),
+    rgba(0, 0, 0, 0.32) calc(var(--px) * 3) calc(var(--px) * 7),
+    rgba(0, 0, 0, 0.62) calc(var(--px) * 7) calc(100% - var(--px) * 7),
+    rgba(0, 0, 0, 0.32) calc(100% - var(--px) * 7) calc(100% - var(--px) * 3),
+    rgba(0, 0, 0, 0) calc(100% - var(--px) * 3));
+  border-top: var(--px) solid var(--lit-soft);
+  border-bottom: var(--px) solid rgba(0, 0, 0, 0.85);
+}
+
+.cc-banner[data-kind='clear'] { color: var(--glow); }
+.cc-banner[data-kind='warn'] { color: var(--hostile); }
+.cc-banner[data-kind='reward'] { color: var(--ui-crowns); }
+.cc-banner[data-kind='phase'] { color: var(--accent); }
+
+/* Two identical keyframe names so a swap restarts the stamp-in. */
+.cc-banner--a { animation: ccBannerA 320ms cubic-bezier(0.15, 0.9, 0.2, 1) both; }
+.cc-banner--b { animation: ccBannerB 320ms cubic-bezier(0.15, 0.9, 0.2, 1) both; }
+@keyframes ccBannerA {
+  from { opacity: 0; letter-spacing: var(--track-3); }
+  to { opacity: 1; letter-spacing: var(--track-3); }
+}
+@keyframes ccBannerB {
+  from { opacity: 0; letter-spacing: var(--track-3); }
+  to { opacity: 1; letter-spacing: var(--track-3); }
+}
+
+/* ----------------------------------------------------------------- tutorial */
+
+/* WIDE ENOUGH FOR THE KEY, WHICH IS THE ONLY THING IN THE ROW THAT CANNOT
+   WRAP.
+   At 120 texels the row could not hold `LEFT CLICK` beside its instruction, so
+   the key broke across the same two lines the instruction did and the panel
+   read:
+
+       Fire on the        LEFT
+       marked husk        CLICK
+
+   — `Fire on the LEFT` is a complete instruction and it is the wrong one.
+   The key is now one unbreakable unit (see .cc-tut-hint), so the width has to
+   be stated rather than left to the longest instruction.
+
+   180 texels is derived, not chosen. Content is 180 less the 2-texel rail and
+   6 texels of padding = 172; less the 5-texel mark and two 3-texel row gaps =
+   166 for the two columns. A key column is its characters at the tracked
+   7-texel advance plus the 3 texels of lead-in .cc-tut-hint pads itself with,
+   so the widest — RIGHT CLICK — costs 80 and leaves 86 texels for the
+   instruction, and the narrowest — R, Q — costs 10 and leaves 156.
+
+   Checked against all seven strings in TUTORIAL_STEPS at the untracked 6-texel
+   advance .cc-tut-text sets at: the five single-word keys all leave their
+   instruction on ONE line (the tightest is `Dash through the gap`, 120 texels
+   against 123 available beside SPACE), and the two click bindings leave theirs
+   on two — `Fire on the` / `marked husk`, `Spend Flux on` / `the alt-fire`.
+   Nothing reaches three, which is what every row was at 120 texels, so the
+   panel is WIDER and SHORTER than the one it replaces.
+
+   A fixed width rather than a max-width, so the key column lands in the same
+   place on every row instead of tracking each row's own text. */
+.cc-tutorial {
+  position: absolute;
+  left: var(--pad);
+  /* 47% OF 1080 IS 507.6, and every glyph in the panel inherited the 0.6.
+     Measured after the scale(0.94) below came out, the rows were on whole
+     texels in x and w — 21, 522, 60, 72 — and still landed at y = 330.6,
+     384.6, 438.6. The panel is centred on a percentage of the viewport and
+     nothing was quantising the result.
+     Rounding the anchor is enough on its own, because the -50% cannot add a
+     fraction: a row is 16 texels tall (one line) or 28 (two), the gap is 2,
+     so the panel's height is always an EVEN number of texels however many
+     steps are left, and half of it is a whole one. That property is worth
+     keeping if these paddings ever move.
+     Declared twice on purpose. round() is Chrome 125+, and an unsupported
+     declaration is dropped rather than invalidating the rule — so the plain
+     percentage below it stands and the panel is merely un-quantised again,
+     instead of losing `top` entirely and jumping to the top of the screen. */
+  top: 47%;
+  top: round(down, 47%, var(--px));
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--px) * 2);
+  width: calc(var(--px) * 180);
+}
+
+.cc-tut {
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--px) * 3);
+  padding: calc(var(--px) * 1) calc(var(--px) * 3);
+  /* A real plate, not a gradient that has faded to nothing by the time it
+     reaches the text. The old 90deg fade hit zero alpha under the hint column,
+     leaving the right half of every line reading directly off the brick. */
+  background: rgba(8, 7, 11, 0.80);
+  border-left: calc(var(--px) * 2) solid var(--accent);
+  border-top: var(--px) solid rgba(196, 176, 138, 0.10);
+  border-bottom: var(--px) solid rgba(0, 0, 0, 0.45);
+  transition: opacity 380ms linear;
+}
+
+/* Completed: struck through and desaturated, but still readable. Fading a
+   finished step to 0.25 alpha made it look like a rendering glitch rather than
+   an accomplishment, and the player never got to see that they had done it.
+ *
+ * IT USED TO SHRINK TO scale(0.94) AS WELL, AND THAT IS A FRACTIONAL SCALE ON
+ * PIXEL TYPE. Measured on the shipped build at 1920x1080, the completed row
+ * came back at x=57.9, y=284.6, w=187.2 — not one of them a multiple of the
+ * 3px texel, because 0.94 of a 12-texel line box is 11.28. Every glyph in a
+ * finished step was resampled onto a grid the game cannot draw, which is
+ * visible in docs/screenshots/1920x1080-03-district-1.png as a blur on `Aim
+ * with the cursor` and nowhere else in the frame. The strike-through, the
+ * green rail, the tick and 0.55 opacity already say `done` four times over;
+ * the fifth cost the row its raster. */
+.cc-tut[data-done='1'] {
+  opacity: 0.55;
+  background: rgba(8, 7, 11, 0.62);
+  border-left-color: var(--good);
+}
+
+.cc-tut[data-done='1'] .cc-tut-text,
+.cc-tut[data-done='1'] .cc-tut-hint {
+  text-decoration: line-through;
+  text-decoration-thickness: var(--px);
+  text-decoration-color: rgba(196, 176, 138, 0.55);
+}
+
+.cc-tut-mark {
+  flex: 0 0 auto;
+  width: calc(var(--px) * 5);
+  font-size: var(--type-1);
+  color: var(--accent);
+}
+.cc-tut[data-done='1'] .cc-tut-mark { color: var(--good); }
+
+/* The instruction wraps; the key does not. Default `min-width: auto` on a flex
+   item is min-content, so this column can never be squeezed narrower than its
+   longest word — `alt-fire`, 8 characters, 48 texels — which is what keeps the
+   row from overflowing however the two columns divide. */
+.cc-tut-text {
+  font-size: var(--type-1);
+  letter-spacing: 0;
+  color: var(--text);
+}
+
+/* THE KEY IS ONE UNIT AND IT BELONGS ON THE FIRST LINE.
+   `nowrap` makes `LEFT CLICK` unbreakable; `flex-shrink: 0` stops the row from
+   compressing it into breaking anyway; the auto start-margin pins it to the
+   right edge of the panel so the keys form a column across the rows instead of
+   floating at the end of whatever the instruction happened to be. The row's
+   `align-items: baseline` is what puts it on the FIRST line specifically: it
+   aligns to the instruction's first baseline, so the instruction wraps
+   underneath it in its own column. */
+.cc-tut-hint {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  /* The auto margin guarantees only the ROW's own 3-texel gap once the
+     instruction has filled its column, and 3 texels is half a glyph advance:
+     `Dash through the gapSPACE` and `Spend Flux onRIGHT CLICK` both fused at
+     exactly that, and tools/label-gaps.mjs did not catch either, because its
+     threshold is 8px and this gap is 9. Padding rather than a wider row gap,
+     because the row gap also separates the `>` mark from the instruction,
+     where 3 texels is right. The box still ends flush with the panel edge, so
+     the key column does not move; only its lead-in grows. */
+  padding-inline-start: calc(var(--label-gap) - var(--px) * 3);
+  white-space: nowrap;
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+/* --------------------------------------------------------- interact prompt */
+
+.cc-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--px) * 43);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--px) * 3);
+  padding: calc(var(--px) * 1) calc(var(--px) * 4);
+  white-space: nowrap;
+}
+
+.cc-prompt-key {
+  display: inline-block;
+  min-width: calc(var(--px) * 8);
+  padding: 0 calc(var(--px) * 1);
+  text-align: center;
+  font-size: var(--type-1);
+  color: var(--ink);
+  background: var(--brass-lit);
+  border: var(--px) solid var(--shade);
+  border-radius: 0;
+  text-shadow: none;
+}
+
+.cc-prompt-text {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+/* ----------------------------------------------------------- bottom centre */
+
+/* Centred in the room that is left, rather than centred on the screen.
+ *
+ * The bar and the weapon cluster are two absolutely-positioned siblings, one
+ * pinned to the centre and one to the right edge, and nothing stops them from
+ * meeting. On the shipped build they do not: measured there, the gap between
+ * them is 261.1px at 1920x1080 and 185.4px at 1366x768. Setting the HUD on the
+ * type ramp instead of on --u spends all of it — the readouts are a little over
+ * half again as wide — and the two clusters then overlapped by 197px at
+ * 1920x1080 and 88px at 1366x768, printing "WARDEN SIDEARM" straight over the
+ * relic plate. So this is a collision THIS pass introduced, and centring the
+ * bar on the screen is the thing that made it possible at all.
+ *
+ * Reserving the right-hand strip and centring inside the remainder keeps the
+ * bar reading as one instrument cluster while making the overlap impossible.
+ * 170 texels is the weapon cluster plus a gap. Measured with the widest weapon
+ * name in the game, the 14-character WARDEN SIDEARM, against the JUDGMENT FAN
+ * alt line, the cluster comes to exactly 164 texels at BOTH resolutions — 492px
+ * at 1920x1080 and 328px at 1366x768.
+ *
+ * WHAT THE PARAGRAPH ABOVE USED TO CLAIM NEXT WAS WRONG, and it is left
+ * corrected rather than deleted because the mistake is easy to repeat: it said
+ * the widest alt NAME, FALSE SUNRISE, was one character longer and therefore
+ * inside the spare. Alt names are not what set the width — the whole alt LINE
+ * is, and the Crown Breaker pays `100 flux` where the Warden pays `30 flux`,
+ * so it is two characters longer, not one. Measured, its plate came to 178
+ * texels and printed 9 texels across the relic gauge. The reserve is not the
+ * only thing holding the two apart any more; .cc-wpn carries a max-width, and
+ * the two numbers are related there.
+ *
+ * Also worth stating, because the reserve alone does not say it: the painted
+ * right edge of this bar is NOT at 170 texels from the right. `justify-content:
+ * center` leaves free space on each side of the four plates, and how much
+ * depends on how many texels wide the viewport is — 640 at 1920x1080, 683 at
+ * 1366x768, because --seg-w is fixed in texels and the screen is not. The
+ * tight case is the WIDER pixel viewport: at 1920x1080 the slack is 5 texels a
+ * side, the ink stops 176 from the right, and the weapon cluster's real budget
+ * is 169 after its 7-texel pad. At 1366x768 the same arithmetic leaves 27 a
+ * side. Size .cc-wpn against the 1920 number. */
+.cc-bottom {
+  position: absolute;
+  left: var(--pad);
+  right: calc(var(--px) * 170);
+  bottom: var(--pad);
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: calc(var(--px) * 4);
+  /* Every element in the HUD sat at x = 1.5 mod 3, and this row is why.
+     `justify-content: center` splits the free space in half, and at 1920 this
+     row is 1389 wide around 1356 of content - 33 left over, halved to 16.5.
+     One half pixel, inherited by every gauge, label, key cap and counter
+     below it, which is enough to rasterise all of them across the texel
+     boundary the world can never draw.
+     Rounding the row's own width down to an even number of texels makes the
+     free space an even multiple of a texel, because the content is already
+     one: four 330px plates and three 12px gaps is 1356, a multiple of 6. Half
+     of an even multiple of a texel is a whole texel.
+     If `round()` is unsupported the declaration is dropped and the layout is
+     exactly what it was, so this cannot break the HUD - it just stops
+     correcting it. */
+  width: round(down, calc(100% - var(--pad) - var(--px) * 170), calc(var(--px) * 2));
+}
+
+.cc-gauge {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: calc(var(--px) * 1);
+  padding: calc(var(--px) * 2) calc(var(--px) * 4);
+  min-width: var(--seg-w);
+}
+
+.cc-gauge-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(var(--px) * 4);
+}
+
+/* A whole number of texels, and a multiple of four for the dash gauge's
+   quarter ticks. --seg-w minus two --pad and two borders is exactly this. */
+.cc-gauge-track { height: calc(var(--px) * 4); width: calc(var(--px) * 100); }
+
+.cc-gauge-label {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.cc-gauge-value { font-size: var(--type-1); color: var(--text); }
+.cc-key { font-size: var(--type-1); letter-spacing: var(--track-1); color: var(--text-faint); }
+
+/* Dash - reads as four charge blocks cut into the track. One texel of divider,
+   over a track whose width is a multiple of four texels; see .cc-hp-track. */
+.cc-dash-track::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg,
+    rgba(0, 0, 0, 0) 0 calc(25% - var(--px)),
+    rgba(0, 0, 0, 0.8) calc(25% - var(--px)) 25%);
+}
+/* Charging and ready are two values of the one fixed dash hue rather than two
+   different tokens. The old pair was --brass-lit charging and --accent ready,
+   which put the charging bar on hue 38 - four degrees off crowns gold - and the
+   ready bar wherever the district happened to point. */
+.cc-dash-fill {
+  background: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.3) 0 var(--px),
+      rgba(255, 255, 255, 0) var(--px)), var(--ui-dash-dim);
+}
+.cc-dash[data-ready='1'] .cc-dash-fill {
+  background: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.4) 0 var(--px),
+      rgba(255, 255, 255, 0) var(--px)), var(--ui-dash);
+}
+/* The ready label follows its own fill instead of going to --accent. Left on
+   --accent it is cyan in the foundry, which is the exact collision the fill
+   above was changed to remove, only moved up one line onto the word "DASH". */
+.cc-dash[data-ready='1'] .cc-gauge-label { color: var(--ui-dash); }
+
+/* Flux - cyan, with a loud full state. The comment here used to call that state
+   "the Storm Crown condition", which is only half of it: World.updateStormCrown
+   also requires the player to hold that sigil, and most players do not. What a
+   capped meter means to everyone is that flux earned from here on is being
+   thrown away and the alt-fire is affordable, so the glow and the pulse stay
+   unconditional. It is the WORD that is gated - see renderBottom in HUD.ts,
+   which only prints "storm" for a player who owns the sigil.
+
+   That word is in the VALUE cell now, not the label. The label is the noun
+   FLUX at every fill, because the weapon plate beside it prices its alt-fire in
+   FLUX and the meter that word points at cannot be allowed to rename itself at
+   the moment the price is affordable. Both cells below are already lit for the
+   full state, so the state reads the same as it did. */
+.cc-flux-fill {
+  background:
+    linear-gradient(180deg,
+      rgba(255, 255, 255, 0.35) 0 var(--px),
+      rgba(255, 255, 255, 0) var(--px)),
+    repeating-linear-gradient(90deg,
+      rgba(0, 0, 0, 0.2) 0 var(--px),
+      rgba(0, 0, 0, 0) var(--px) calc(var(--px) * 4)),
+    var(--ui-flux);
+}
+.cc-flux[data-full='1'] .cc-gauge-track {
+  border-color: var(--ui-flux);
+  box-shadow: 0 0 calc(var(--px) * 5) color-mix(in srgb, var(--ui-flux) 70%, transparent), inset 0 0 0 var(--px) var(--ui-flux);
+}
+.cc-flux[data-full='1'] .cc-gauge-label {
+  color: var(--ui-flux);
+  text-shadow: 0 0 calc(var(--px) * 4) var(--ui-flux);
+}
+.cc-flux[data-full='1'] .cc-gauge-value { color: var(--ui-flux); }
+.cc-hud:not([data-flash='off']) .cc-flux[data-full='1'] .cc-flux-fill {
+  animation: ccFluxFull 900ms steps(3, end) infinite;
+}
+@keyframes ccFluxFull {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.5); }
+}
+
+/* Ammo - built to the DASH/FLUX gauge shape because it now sits between FLUX
+   and the relic instead of in the bottom-right weapon plate. On the shipped
+   build at 1366x768 the magazine count was 640px from the flux meter: the two
+   resources a player spends continuously were at opposite ends of the screen,
+   and ammo is the one that is read most often. It used to carry an 11.5u
+   min-width of its own, because "12 / 160" plus a state word does not fit in
+   the 9.5u the other two gauges floored at. That width is now the floor every
+   plate in the bar shares - see --seg-w at the top of this file - since a row
+   of four meters at three different widths reads as a row of stickers rather
+   than as one instrument. */
+
+/* One bar, whose meaning is whatever the label above it says. Brass is the
+   standing resource (reserve, or the magazine on a weapon with no countable
+   reserve); the two transients take the colours those states already had
+   elsewhere in this file, so nothing here is a new word in the HUD's
+   vocabulary. */
+.cc-ammo-fill {
+  background:
+    linear-gradient(180deg,
+      rgba(255, 255, 255, 0.3) 0 var(--px),
+      rgba(255, 255, 255, 0) var(--px)),
+    repeating-linear-gradient(90deg,
+      rgba(0, 0, 0, 0.2) 0 var(--px),
+      rgba(0, 0, 0, 0) var(--px) calc(var(--px) * 4)),
+    var(--brass);
+}
+.cc-ammo[data-mode='reload'] .cc-ammo-fill {
+  background: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.4) 0 var(--px),
+      rgba(255, 255, 255, 0) var(--px)), var(--ui-dash);
+}
+.cc-ammo[data-mode='charge'] .cc-ammo-fill {
+  background: linear-gradient(180deg,
+      rgba(255, 255, 255, 0.4) 0 var(--px),
+      rgba(255, 255, 255, 0) var(--px)), var(--ui-flux);
+}
+.cc-ammo[data-mode='heat'] .cc-ammo-fill,
+.cc-ammo[data-mode='vent'] .cc-ammo-fill {
+  background: linear-gradient(180deg, var(--hazard), var(--hostile));
+}
+
+/* The label is the state word, and it is coloured to agree with the fill. */
+.cc-ammo[data-mode='reload'] .cc-ammo-label { color: var(--ui-dash); }
+.cc-ammo[data-mode='charge'] .cc-ammo-label { color: var(--ui-flux); }
+.cc-ammo[data-mode='vent'] .cc-ammo-label { color: var(--hostile); }
+.cc-ammo[data-over='1'] .cc-ammo-track {
+  border-color: var(--hostile);
+  box-shadow: inset 0 0 0 var(--px) var(--hostile);
+}
+/* The percentage goes with its label, the way FLUX takes its value with it
+   when it fills. `.cc-heat` is the heat readout - it is a span in the ammo
+   plate's head now rather than a block in the weapon plate, but it is the same
+   readout and it keeps the same name. */
+.cc-heat[data-over='1'] { color: var(--hostile); }
+
+/* Ammo count. The magazine is the number the player checks most, so it is set
+   at gauge-value size and a half; the reserve stays at the size of the other
+   gauge values. */
+.cc-wpn-ammo {
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--px) * 2);
+}
+.cc-ammo-mag {
+  --ammo-size: var(--type-1);
+  font-size: var(--ammo-size);
+  /* A whole number of texels, not 0.95. A unitless 0.95 against a 24px face is
+     a 22.8px line box, and a fractional line box puts the baseline on a half
+     pixel, which is the same fractional-scale fault as a 1.5x sprite - the
+     glyph is then rasterised across a boundary the world can never draw.
+     7 texels is the tightest whole-texel setting that still reads as tight. */
+  line-height: calc(var(--px) * 7);
+  color: var(--text);
+}
+.cc-ammo-sep {
+  --ammo-size: var(--type-1);
+  font-size: var(--ammo-size);
+  color: var(--text-faint);
+}
+.cc-ammo-res {
+  --ammo-size: var(--type-1);
+  font-size: var(--ammo-size);
+  color: var(--text-dim);
+}
+/* An empty magazine is the one ammo state that changes what the player should
+   be doing this second, so it takes the whole plate and not just the numeral -
+   the same escalation FLUX makes when it fills. */
+.cc-wpn-ammo[data-empty='1'] .cc-ammo-mag { color: var(--ui-hp-low); }
+/* The magazine reads empty for the whole of the reload that is refilling it,
+   so without the two exclusions the label would say "reload" in the out-of-
+   ammo red while the bar under it ran green. The state worth shouting about
+   is an empty magazine that nothing is currently fixing. */
+.cc-ammo[data-empty='1']:not([data-mode='reload']):not([data-mode='charge']) .cc-ammo-label {
+  color: var(--ui-hp-low);
+}
+.cc-ammo[data-empty='1'] .cc-ammo-track {
+  border-color: var(--ui-hp-low);
+  box-shadow: inset 0 0 0 var(--px) color-mix(in srgb, var(--ui-hp-low) 60%, transparent);
+}
+
+/* The infinity sign needs no special case any more, and this rule is kept as
+   an empty-handed marker of why.
+ *
+ * It used to say `font-size: calc(var(--ammo-size) * 7 / 3)` with a
+ * `top: 0.1934em` shim, because the glyph was three rows tall in the middle of
+ * a seven-row cap box and "12 / ∞" read as a broken character otherwise. Both
+ * numbers were derived from the font's own geometry — 0.1934em is 2 x 198/2048
+ * — which means both silently became wrong the moment the cell moved to 256
+ * units, and neither could ever be on the pixel grid: seven thirds of an
+ * on-grid size is off-grid by construction, and that made the one HUD glyph
+ * meaning "unlimited" the one glyph guaranteed to draw at a fraction of a
+ * texel.
+ *
+ * uifont.ts redraws the mark instead: two three-wide lobes sharing a centre
+ * column, five rows tall and standing on the baseline. It sets at the size of
+ * the digits beside it, on the same grid, with no scale and no shim. */
+.cc-ammo-mag[data-inf='1'],
+.cc-ammo-res[data-inf='1'] {
+  font-size: var(--ammo-size);
+}
+
+/* Relic - square plate with a radial cooldown wipe.
+
+   It is not a .cc-gauge, so it inherited neither the gauge floor nor the gauge
+   padding, and it showed: a 0.45u/0.7u left-right asymmetry no other plate in
+   the bar used, and no min-width at all, which left its width to be set by the
+   length of the relic's name. Both are now the same as the three gauges beside
+   it, and the bar reads as four instances of one plate. */
+/* The gap is two texels and not three because the relic lockup is the widest
+   of the four plates in the bar and --seg-w is measured from it; see the top of
+   this file. One texel there is one texel on every plate. */
+.cc-relic {
+  --rc: 100%;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--px) * 2);
+  padding: calc(var(--px) * 2) calc(var(--px) * 4);
+  min-width: var(--seg-w);
+}
+
+.cc-relic-plate {
+  position: relative;
+  width: calc(var(--px) * 14);
+  height: calc(var(--px) * 14);
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: linear-gradient(180deg, #241c30, #0d0b13);
+  border: var(--px) solid var(--shade);
+  border-top-color: var(--lit);
+  border-radius: 0;
+}
+
+.cc-relic-glyph {
+  position: relative;
+  z-index: 2;
+  font-size: var(--type-1);
+  font-weight: 700;
+  color: var(--brass-lit);
+}
+
+.cc-relic-dial {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: conic-gradient(from 180deg, rgba(0, 0, 0, 0.78) var(--rc), color-mix(in srgb, var(--accent) 26%, transparent) 0);
+}
+
+.cc-relic[data-ready='1'] .cc-relic-plate {
+  border-color: var(--accent);
+  box-shadow: 0 0 calc(var(--px) * 4) color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.cc-relic[data-ready='1'] .cc-relic-glyph { color: var(--accent); }
+/* The word under the relic name is the noun RELIC at every charge, and it is
+   LIT the moment Q will do something - which is exactly what .cc-dash does to
+   the word DASH a plate away.
+
+   It used to alternate "relic" and "ready", which sounds like more information
+   and is less: it made RELIC the printed form of "not ready", so readiness had
+   three simultaneous encodings on this tile - the dial's conic wipe, the
+   plate's border and glow, and the word - while the word was the only thing
+   that could have said what the tile IS. Colour carries the state here for the
+   same reason it carries it on DASH. */
+.cc-relic[data-ready='1'] .cc-gauge-label {
+  color: var(--accent);
+  text-shadow: 0 0 calc(var(--px) * 4) color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.cc-relic-text { display: flex; flex-direction: column; gap: calc(var(--px) * 1); }
+.cc-relic-name {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------ bottom right */
+
+.cc-weapon {
+  position: absolute;
+  right: var(--pad);
+  bottom: var(--pad);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(var(--px) * 2);
+}
+
+/* A CEILING, BECAUSE THE PLATE ALREADY BROKE THROUGH ONE.
+ *
+ * The reserve in .cc-bottom was derived from the Warden's `WARDEN SIDEARM` /
+ * `JUDGMENT FAN 30 FLUX` lockup and the note there says the longest alt name,
+ * FALSE SUNRISE, fits inside the spare. It does not, and the arithmetic that
+ * said so compared alt NAMES and forgot that the cost beside them grows too:
+ * the Crown Breaker pays `100 flux`, one character more than `30 flux`, on top
+ * of one character more of name. Measured on the shipped build at 1920x1080,
+ * plate width by weapon, in texels:
+ *
+ *     warden 164   coil 164   mortar 164   halo 157   prism 150
+ *     choir  143   needle 143            CROWN BREAKER 178
+ *
+ * and the bottom bar's painted right edge is 176 texels from the right, so the
+ * Crown Breaker's plate printed 9 texels ACROSS the relic gauge. It is the
+ * last weapon in WEAPON_LIST and the most expensive, which is why no capture
+ * ever caught it.
+ *
+ * 166 texels is the widest plate that still clears the bar: 176 minus the
+ * 7-texel pad the cluster sits in leaves 169, and 3 texels of air is the least
+ * that reads as a gap rather than a join. Everything the plate holds is
+ * right-aligned and .cc-wpn-alt now wraps, so a lockup that will not fit gets
+ * TALLER instead of wider, into the empty corner below the bar — the one
+ * direction nothing else is using.
+ *
+ * The padding and the head gap each give up a texel toward the label gap the
+ * alt line needed (see --label-gap); 3 texels of padding is still a texel more
+ * than the dither period, so the plate edge still reads as a border. */
+.cc-wpn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(var(--px) * 2);
+  padding: calc(var(--px) * 3) calc(var(--px) * 3);
+  min-width: calc(var(--px) * 90);
+  max-width: calc(var(--px) * 166);
+}
+
+.cc-wpn-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: calc(var(--px) * 2);
+  width: 100%;
+}
+
+.cc-wpn-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(var(--px) * 1);
+}
+
+.cc-wpn-name {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+/* `JUDGMENT FAN30 FLUX`. Two texels of gap, so the alt-fire's name and its
+   price read as one token — tools/label-gaps.mjs measured 6px where the face
+   advances 21px. --label-gap is the advance.
+   `nowrap` stays and `flex-wrap` joins it, which is not a contradiction: the
+   two spans must each stay whole, and the ROW is allowed to break between
+   them. That is the only reason the Crown Breaker's 153-texel alt line can be
+   held inside a 166-texel plate at all. Right-aligned, so a wrapped cost
+   stacks under the name against the same edge. */
+.cc-wpn-alt {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  /* Row gap zero: when the cost drops under the name the two lines should sit
+     on the same 12-texel leading as every other stacked line in the HUD, not
+     on the label gap, which is a HORIZONTAL measure. */
+  gap: 0 var(--label-gap);
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.cc-wpn-alt[data-afford='1'] { color: var(--text); }
+.cc-wpn-alt[data-afford='1'] .cc-alt-cost { color: var(--ui-flux); }
+.cc-wpn-alt[data-afford='0'] .cc-alt-cost { color: var(--text-faint); }
+
+.cc-icon-plate {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: calc(var(--px) * 16);
+  height: calc(var(--px) * 16);
+  background: linear-gradient(180deg, #2a2133, #0d0b13);
+  border: var(--px) solid var(--shade);
+  border-top-color: var(--lit);
+  border-left-color: var(--lit-soft);
+  border-radius: 0;
+}
+.cc-icon-plate::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(0deg,
+    rgba(0, 0, 0, 0.28) 0 var(--px),
+    rgba(0, 0, 0, 0) var(--px) calc(var(--px) * 3));
+}
+.cc-icon-glyph {
+  position: relative;
+  font-size: var(--type-1);
+  font-weight: 700;
+  color: var(--brass-lit);
+}
+
+/* The ammo count, the reserve bar, the heat gauge and the reload arc used to
+   be stacked below this, and they are now in the bottom-centre bar next to
+   FLUX - see the `.cc-ammo` block above. What is left in this corner is the
+   weapon's identity, which is read between fights rather than during one. */
+
+.cc-offhand {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--px) * 2);
+  padding: calc(var(--px) * 1) calc(var(--px) * 3);
+  opacity: 0.46;
+}
+.cc-offhand .cc-icon-plate { width: calc(var(--px) * 10); height: calc(var(--px) * 10); }
+.cc-offhand .cc-icon-glyph { font-size: var(--type-1); }
+.cc-off-name {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+/* -------------------------------------------------------- offscreen markers */
+
+.cc-markers { position: absolute; inset: 0; }
+
+.cc-marker {
+  --a: 0rad;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--px) * 7);
+  height: calc(var(--px) * 6);
+  transform: translate(-50%, -50%) rotate(var(--a));
+  background: var(--hazard);
+  clip-path: polygon(0% 0%, 100% 50%, 0% 100%, 26% 50%);
+  filter: drop-shadow(0 0 var(--px) rgba(0, 0, 0, 0.95));
+  opacity: 0.9;
+}
+
+.cc-marker[data-boss='1'] {
+  width: calc(var(--px) * 11);
+  height: calc(var(--px) * 9);
+  background: var(--hostile);
+  opacity: 1;
+}
+
+/* ------------------------------------------------------------ accessibility */
+
+/* reducedMotion: nothing in the HUD moves. */
+.cc-hud[data-motion='reduced'],
+.cc-hud[data-motion='reduced'] *,
+.cc-hud[data-motion='reduced'] *::before,
+.cc-hud[data-motion='reduced'] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* highContrastBullets: thicker, brighter outlines on every bar and plate. */
+.cc-hud[data-contrast='high'] .cc-track {
+  border-width: calc(var(--px) * 2);
+  border-color: rgba(255, 255, 255, 0.55);
+  box-shadow: inset 0 0 0 var(--px) rgba(0, 0, 0, 0.95);
+}
+.cc-hud[data-contrast='high'] .cc-plate,
+.cc-hud[data-contrast='high'] .cc-icon-plate,
+.cc-hud[data-contrast='high'] .cc-relic-plate,
+.cc-hud[data-contrast='high'] .cc-portrait {
+  border-width: calc(var(--px) * 2);
+}
+.cc-hud[data-contrast='high'] .cc-marker {
+  filter: drop-shadow(0 0 calc(var(--px) * 2) #000) drop-shadow(0 0 var(--px) #fff);
+}

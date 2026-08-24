@@ -1,0 +1,2994 @@
+/* ==========================================================================
+   CINDER CIRCUIT — per-screen layout.
+
+   Every screen is laid out to fit 1366x768 with no clipping and no page
+   scrollbar. Long lists scroll inside their own `.cc-port`, which draws the
+   caret and position bar the native overlay bar never painted.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   0. Plate family — corrections that belong to every plate in the menu layer
+   rather than to one screen. They live here and not in base.css because they
+   are corrections to how the shared plate behaves at the measures the menus
+   actually ask of it, which base.css has no way to know.
+   -------------------------------------------------------------------------- */
+
+/* ONE head for the whole modal family: title on its own line, caption under it,
+   both flush left, an optional aside pinned right on the title's line, and the
+   plate's rule under the pair.
+
+   Four screens used to draw three different heads, and one of the three was not
+   even a decision — it was `flex-wrap` firing or not firing depending on how
+   much room the caption had. SETTINGS at 1366x768 printed SETTINGS on the left
+   with "everything here is saved the moment you change it" hard right on the
+   same baseline; the same markup at 1920x1080, on the narrower `--modal-md`
+   rung with a type ramp that had grown, wrapped it under the title instead. So
+   the family's head changed shape with the window. PAUSE and LOADOUT sat on the
+   wide rungs and never wrapped, SIGIL centred both lines in a head of its own,
+   and TALLOW stacked them on the left in a third head with the purse beside it.
+
+   `flex: 1 0 100%` states the stack instead of leaving it to a wrap that may or
+   may not happen: the caption always takes a full line of its own, at every
+   plate width and every viewport. Which also retires the `white-space: nowrap`
+   that used to sit here to stop the caption breaking mid-phrase beside the
+   title — a caption that owns its line has nothing to break against, and
+   forbidding it to wrap at all is how a long one would have overflowed the
+   narrow rungs. */
+.cc-plate__head {
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-4);
+  row-gap: var(--space-1);
+}
+
+.cc-plate__sub {
+  flex: 1 0 100%;
+}
+
+/* The one slot the family head has for something that is not type — TALLOW's
+   purse today. It rides the title's line, hard right, because it is a reading
+   of the run's state and not a second heading. */
+.cc-plate__aside {
+  margin-inline-start: auto;
+  flex: none;
+  align-self: center;
+}
+
+/* --- the title's language, carried into the plate ------------------------ */
+
+/* Chamfered corners, from the logotype's letterforms.
+   ---------------------------------------------------
+   The lockup's whole idea is a 45-degree cut: C and E are cut back on the left,
+   D and R on the right, U on both feet, and the comment on LOGO_GLYPHS says
+   plainly that the chamfer is what makes every letter read as a plate cut on
+   the same machine. That language appeared on one screen. Every panel in the
+   rest of the game was a rectangle with a 1px border, so nothing except the
+   title looked like it came from the same hand.
+
+   Two corners on one edge, which is what the glyphs actually do. Walking the
+   eight paths: C is cut at the top-left and the bottom-left, D at the top-right
+   and the bottom-right, U on both feet, R at the top-right; E, I, N and T carry
+   no corner cut at all. So the pattern is a pair on a shared edge, never a
+   diagonal pair and never all four. These plates take D's pair — cut back on
+   the right — because that puts one of the two cuts beside the heading, where
+   it is read first, and because it leaves the top-left corner alone:
+   `.cc-plate::before` is the stamped rivet at (4px, 4px) and a cut there would
+   have clipped it off every menu plate in the game.
+
+   The polygon is inflated by `--plate-bleed` on every side while the two cut
+   edges stay on the line the corner is actually cut along. Without that
+   inflation the clip would have taken the plate's `0 14px 40px` drop shadow
+   with it and the family would have lost the one thing grounding it on the
+   scrim; a clip cannot be applied after the shadow is drawn, and `filter:
+   drop-shadow` is clipped by `clip-path` in turn, so extending the region is
+   the only way to keep both. The cut lines run at 45 degrees, so offsetting the
+   box edges outward by N and the chamfer inward by N traces the same line. */
+:where(.cc-menus) .cc-plate {
+  --plate-cham: var(--space-3);
+  --plate-bleed: calc(var(--px) * 18);
+  clip-path: polygon(
+    calc(-1 * var(--plate-bleed)) calc(-1 * var(--plate-bleed)),
+    calc(100% - var(--plate-cham) - var(--plate-bleed)) calc(-1 * var(--plate-bleed)),
+    calc(100% + var(--plate-bleed)) calc(var(--plate-cham) + var(--plate-bleed)),
+    calc(100% + var(--plate-bleed)) calc(100% - var(--plate-cham) - var(--plate-bleed)),
+    calc(100% - var(--plate-cham) - var(--plate-bleed)) calc(100% + var(--plate-bleed)),
+    calc(-1 * var(--plate-bleed)) calc(100% + var(--plate-bleed))
+  );
+}
+
+/* The serrated rule, from the arcade between the two words of the lockup.
+   ----------------------------------------------------------------------
+   The head's divider was a plain 1px `--edge` border, which is exactly what it
+   still is: the border moves from the head onto this element unchanged, so the
+   family's divider has not got heavier — the strip of arches standing on it is
+   all that is new. `:has()` is what removes the head's own border, so a head
+   that never gets the element still draws the rule it always drew rather than
+   nothing at all. It costs one step of specificity over the head's other rules,
+   which is deliberate and is why it is written on the head itself and not as a
+   descendant of something. */
+:where(.cc-menus) .cc-plate__head:has(> .cc-arcade) {
+  border-bottom: 0;
+  padding-bottom: 0;
+  /* The arches occupy the space the head's own bottom padding used to, so the
+     head is within a couple of pixels of the height it was and no plate in the
+     ladder gets closer to its height cap than it already was. */
+  margin-bottom: var(--space-2);
+}
+
+/* The impost is this element's bottom border; the teeth stand on it. */
+.cc-arcade {
+  margin-top: var(--space-1);
+  border-bottom: var(--line) solid var(--edge);
+}
+
+/* Its own line inside the head, under the title row and the caption. Stated
+   with the child combinator rather than on `.cc-arcade` itself because the boot
+   screen puts one of these in a COLUMN flex container, where a `1 0 100%` basis
+   is a height and the rule would have grown to fill the screen. */
+:where(.cc-menus) .cc-plate__head > .cc-arcade {
+  flex: 1 0 100%;
+}
+
+/* Faded out well before the right edge. The row is drawn as a fixed count of
+   teeth at a fixed pitch — the pitch has to be fixed or a 560px plate and an
+   1180px plate would wear different serrations — so the last tooth inside any
+   given plate lands wherever it lands, and cutting one in half at the panel
+   edge is precisely the kind of unresolved detail this change exists to stop.
+   Where `mask-image` is not honoured the row simply runs to the edge, which is
+   the old behaviour of a full-width rule and not a broken one. */
+.cc-arcade__teeth {
+  display: block;
+  width: 100%;
+  height: calc(var(--px) * 4);
+  color: var(--accent-deep);
+  -webkit-mask-image: linear-gradient(90deg, #000 0 44%, rgba(0, 0, 0, 0.6) 44% 66%,
+    rgba(0, 0, 0, 0.25) 66% 86%, rgba(0, 0, 0, 0) 86%);
+  mask-image: linear-gradient(90deg, #000 0 44%, rgba(0, 0, 0, 0.6) 44% 66%,
+    rgba(0, 0, 0, 0.25) 66% 86%, rgba(0, 0, 0, 0) 86%);
+}
+
+.cc-arcade__arch {
+  stroke: currentColor;
+  stroke-width: 1.25;
+}
+
+/* --- the modal family: one gutter, one ladder, one scrim ------------------ */
+
+/* Every screen that stops the game and asks for a decision used to carry its
+   own numbers, and they had drifted a long way apart. Measured at 1920x1080:
+   the death summary was 780px wide, 40% of the frame, a small dialog floating
+   in a void; the settings plate was capped at `100vh - var(--space-5)`, which
+   is 1050px inside a 1080px window, so it was flush against the top and bottom
+   edges with no gutter at all; the LOADOUT plate was 1180x1040 for the same
+   reason and its 1px lit edge had almost no scrim left to read against, which
+   is why that panel looked edgeless while the reward plate looked plated. The
+   two are the same `.cc-plate` material — the difference was entirely how much
+   ground each one left around itself.
+
+   So: one gutter token, used both as the screens' padding and as the term
+   subtracted from the plates' max width and height, which makes the horizontal
+   and vertical margins identical at every viewport. Four width rungs instead of
+   eight hand-picked numbers. */
+.cc-menus {
+  --modal-gutter: var(--space-6);
+  --modal-h: calc(100vh - 2 * var(--modal-gutter));
+  --modal-w: calc(100vw - 2 * var(--modal-gutter));
+  /* THE RUNGS ARE IN TEXELS, AND THAT IS THE SECOND HALF OF "the higher the
+     resolution, the less UI the player gets".
+
+     They were four absolute CSS-pixel caps — 564, 780, 960, 1188 — chosen as
+     multiples of 6 so that they landed on whole texels at the two upscales the
+     game was then assumed to run at. A cap in CSS pixels is a SHRINKING cap in
+     texels, and the type beside it is a fixed 8 texels tall, so the number of
+     characters a plate holds per line falls as the display gets better.
+     Measured on the shipped build, the LOADOUT plate:
+
+         1366x768  --px 2   594 texels wide     2 leaves silently cut
+         1920x1080 --px 3   396 texels wide     7 leaves silently cut
+         2560x1440 --px 4   297 texels wide    21 leaves silently cut
+         3840x2160 --px 6   198 texels wide    31 leaves silently cut
+
+     A 4K player got ONE THIRD of the characters per line a 1366x768 player got
+     out of the same panel, and 2560x1440 agrees with the world scale perfectly
+     — so this half of the defect survives fixing the --px ladder and is what
+     actually makes the worst case the biggest monitor.
+
+     `.cc-sum` below already worked this out for itself and states the rule in
+     its own comment: "stated in texels rather than pixels so that the number of
+     characters that fits is the same at both upscales". It is the only plate in
+     the product whose texel width was constant across all twelve measured
+     resolutions, and the only overlay plate that silently cut nothing at any of
+     them. This is that decision applied to the whole ladder.
+
+     The numbers are the old caps divided by 2 — i.e. exactly the widths that
+     already shipped at 1366x768, which is the viewport these layouts were
+     authored against. Every one of them fits the 640x360 floor the --px ladder
+     now guarantees: 640 minus two 16-texel gutters leaves 608, and the widest
+     rung is 594. */
+  --modal-sm: min(calc(var(--px) * 282), var(--modal-w));
+  --modal-md: min(calc(var(--px) * 390), var(--modal-w));
+  --modal-lg: min(calc(var(--px) * 480), var(--modal-w));
+  /* 594 texels, and it has to divide by three. The reward and loadout screens
+     divide this rung into three cards, and a card is a flat plate whose every
+     uninked row is measured as ONE horizontal run the width of the box — so
+     the card width has to be a whole number of texels. The plate spends 2
+     texels on borders, 20 on padding and 8 on the two grid gaps, so a card is
+     (XL - 30) / 3: at 594 that is 188 texels exactly, at every upscale rather
+     than only at the two that used to be assumed. The old 1188px cap gave 188
+     texels at --px 2 and 122 at --px 3, and at 122 the card head's rarity and
+     family words collided into COMMON█STATIC — a `space-between` row with no
+     slack left, which is why that pair read clean at 1366x768 and fused at
+     1080p. */
+  --modal-xl: min(calc(var(--px) * 594), var(--modal-w));
+}
+
+/* One scrim for the whole family. There used to be two, and each screen then
+   painted a second `.cc-backdrop` element on top of it, so the real dimming was
+   a composite nobody had ever added up: pause/settings/inventory/death landed
+   near 0.97 alpha at the centre AND 0.97 at the frame edge, which threw away
+   the radial both scrims were written to produce, while reward and compare
+   landed near 0.91/0.86 and the shop — sharing reward's rule but the pause
+   screens' backdrop element — landed at 0.97/0.96. Three different strengths
+   across screens that are supposed to be one family. Menus.ts no longer appends
+   a backdrop element to any of them, so this gradient is the only dimming in
+   the menu layer and it is legible as the radial it claims to be. */
+.cc-screen--pause.is-open,
+.cc-screen--controls.is-open,
+.cc-screen--credits.is-open,
+.cc-screen--settings.is-open,
+.cc-screen--inventory.is-open,
+.cc-screen--death.is-open,
+.cc-screen--victory.is-open,
+.cc-screen--reward.is-open,
+.cc-screen--shop.is-open,
+.cc-screen--compare.is-open {
+  display: grid;
+  place-items: center;
+  padding: var(--modal-gutter);
+  /* Three hard bands down the frame instead of an ellipse. A radial scrim is
+     the widest-area per-output-pixel gradient in the product — it covers the
+     whole viewport, and every element the pixel-grid tool samples in an overlay
+     screen has some of it inside the element's own box. Vertical bands vary
+     along nothing but y, so a row of scrim is a single horizontal run. */
+  background: rgba(6, 5, 10, 0.90);
+}
+
+/* The height half of the ladder. Stated once here rather than per screen,
+   because a per-screen `max-height` is what let settings and the loadout drift
+   to flush while pause stopped one whole spacing step short of them. */
+.cc-pause__plate,
+.cc-controls__plate,
+.cc-settings__plate,
+.cc-credits__plate,
+.cc-inv__plate,
+.cc-cards,
+.cc-shop,
+.cc-cmp,
+.cc-sum {
+  max-height: var(--modal-h);
+}
+
+/* --- one focus treatment -------------------------------------------------- */
+
+/* `.cc-btn--major` filled with `rgba(255, 180, 90, 0.18)`, close enough to the
+   focus treatment's amber ring and amber text that a list showed two "this one"
+   objects at once: on the pause plate RESUME sat amber-filled while RETURN TO
+   TITLE carried the ring and the caret, and on the settings plate BACK was
+   filled while FLASH INTENSITY was the focused row. A player reads the filled
+   item as the selected one, so the caret was arguing with the fill and losing.
+   Focus keeps the caret and the ring. The default action keeps a fill roughly
+   three and a half times fainter plus the lit bottom rule, which says "this is
+   what Enter does if you press it now" without claiming selection.
+
+   Redeclared at base.css's own specificity rather than scoped under
+   `.cc-menus`: that descendant combinator would score (0,2,0), tie with
+   `.cc-btn.is-focus`, win on source order, and take the focus background away
+   from exactly the buttons this rule exists to calm down. */
+.cc-btn--major {
+  background:
+    linear-gradient(180deg,
+      rgba(255, 180, 90, 0.05) 0 var(--px),
+      rgba(255, 180, 90, 0) var(--px)),
+    var(--plate-2);
+  border-bottom-color: var(--accent-deep);
+}
+
+/* The settings rows carried the other half of the same ambiguity. A focused row
+   was an amber left bar and an 8% amber wash — the same *kind* of mark as a
+   filled button — while every button in the same panel said focus with a caret.
+   One language: everything focusable in the menu layer grows the same caret,
+   and the row's existing 2px amber bar becomes the shaft of it. `.cc-row` is
+   positioned here rather than in base.css because the caret is the only thing
+   that needs a containing block. */
+.cc-row {
+  position: relative;
+}
+
+.cc-row.is-focus::before {
+  content: '';
+  position: absolute;
+  left: var(--px);
+  /* Beside the row's label, not floating in the middle of a three-line row: the
+     row's own top padding plus half a line of the inherited type. */
+  top: calc(var(--space-2) + 0.45em);
+  width: 0;
+  height: 0;
+  width: calc(var(--px) * 2);
+  height: calc(var(--px) * 4);
+  background: var(--accent);
+  clip-path: polygon(0 0, 50% 0, 50% 25%, 100% 25%, 100% 75%, 50% 75%, 50% 100%, 0 100%);
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------------------------
+   1. Boot / loading
+   -------------------------------------------------------------------------- */
+
+.cc-screen--boot.is-open {
+  background:
+    /* Vertical, not radial: a radial ramp emits a fresh colour in every output
+       pixel of every row, which is the per-output-pixel fault the composite
+       shader was fixed for, repainted in the DOM on top of it. */
+    linear-gradient(180deg, #17121f 0%, #08070c 78%);
+  display: grid;
+  place-items: center;
+}
+
+/* The last seven plates that were not on the modal ladder carried their own
+   absolute pixel caps - 564, 432, 960, 680, 420, 620 and 660 - and a cap in
+   CSS pixels is a shrinking cap in texels. Each is now the same measure in
+   texels, which is the old number halved: exactly the width that shipped at
+   1366x768, and inside the 640-texel floor the --px ladder guarantees. */
+.cc-boot {
+  width: min(calc(var(--px) * 282), 68vw);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* The wordmark and the rose window read as one lockup, so they sit on one row
+   with the window leading. `min-width: 0` on the wordmark lets it shrink rather
+   than push the row wider than `.cc-boot` at the small end of the type ramp. */
+.cc-boot__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.cc-boot__mark {
+  min-width: 0;
+  font-size: var(--type-6);
+  letter-spacing: var(--track-3);
+  text-transform: uppercase;
+  color: var(--ink);
+  text-shadow: 0 0 calc(28px * var(--flash)) rgba(255, 154, 60, calc(0.45 * var(--flash)));
+}
+
+/* Sized off the same ramp as the wordmark beside it, so the two scale together
+   instead of the mark drifting relative to the type between viewports. */
+.cc-boot__ring {
+  flex: none;
+  width: calc(var(--type-6) * 1.35);
+  height: calc(var(--type-6) * 1.35);
+  color: var(--accent);
+}
+
+/* The boot divider was `.cc-rule` — an accent hairline fading to nothing — and
+   it keeps exactly that as its impost, so this screen's divider has not changed
+   weight or colour. Only the arches above it are new, and they fade out toward
+   the right the way the hairline under them already did. */
+.cc-boot__rule {
+  border-bottom: 0;
+  background:
+    linear-gradient(90deg,
+      var(--accent) 0 calc(var(--px) * 10),
+      var(--accent-deep) calc(var(--px) * 10) calc(var(--px) * 26),
+      rgba(255, 180, 90, 0) calc(var(--px) * 26))
+    left bottom / 100% var(--line) no-repeat;
+}
+
+.cc-boot__bar {
+  position: relative;
+  height: calc(var(--px) * 4);
+  background: var(--plate-sunk);
+  border: var(--line) solid var(--edge-low);
+  border-top-color: var(--edge-hi);
+  overflow: hidden;
+}
+
+.cc-boot__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--fill, 0%);
+  /* Three hard bands rather than a continuous 90deg ramp, which put a different
+     colour in every column of the impost. */
+  background: linear-gradient(90deg,
+    var(--accent-deep) 0 33.333%,
+    var(--accent) 33.333% 70%,
+    var(--accent-hot) 70%);
+  transition: width var(--dur-3) var(--ease);
+}
+
+.cc-boot__row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--type-2);
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+}
+
+.cc-boot__label { color: var(--ink-dim); }
+.cc-boot__pct { color: var(--accent); }
+
+.cc-boot__hint {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  color: var(--ink-faint);
+}
+
+/* --------------------------------------------------------------------------
+   2. Title — anchored bottom-left, the middle stays transparent so the live
+   3D scene behind the canvas is the background.
+   -------------------------------------------------------------------------- */
+
+.cc-screen--title.is-open {
+  pointer-events: none;
+}
+
+.cc-title__scrim {
+  position: absolute;
+  inset: 0;
+  /* THREE FLAT WASHES, NOT TWO FADES.
+   *
+   * This was a 90deg fade across half the frame stacked on a 0deg fade up the
+   * bottom 42% of it, so between them they emitted a distinct alpha in very
+   * nearly every pixel of the largest surface in the product. Even rewritten
+   * with hard stops it stays a gradient, and a TRANSLUCENT gradient is dithered
+   * by Skia at one pixel in both axes whatever its stops are — a 300px row of
+   * one measures 299 colour changes. Only a background colour measures zero, so
+   * the scrim is three stacked colours: an overall dim on the element, a
+   * heavier block down the left where the lockup stands, and another along the
+   * bottom where the menu does. Hard edges between them, which is how pixel art
+   * has always drawn a scrim. */
+  background: rgba(6, 5, 10, 0.34);
+  pointer-events: none;
+}
+
+.cc-title__scrim::before,
+.cc-title__scrim::after {
+  content: '';
+  position: absolute;
+  background: rgba(6, 5, 10, 0.52);
+  pointer-events: none;
+}
+
+/* The block plus a second, fainter step to its right, drawn as a hard-edged
+   box-shadow rather than a gradient so it measures zero colour changes along a
+   row. Three values across the frame is a scrim; one hard edge is a panel. */
+.cc-title__scrim::before {
+  inset: 0 auto 0 0;
+  width: 26%;
+  box-shadow: calc(var(--px) * 26) 0 0 rgba(6, 5, 10, 0.26);
+}
+.cc-title__scrim::after { inset: auto 0 0 0; height: 26%; }
+
+.cc-title__stack {
+  position: absolute;
+  left: var(--space-6);
+  bottom: var(--space-6);
+  width: min(calc(var(--px) * 216), 38vw);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  pointer-events: auto;
+}
+
+.cc-logo {
+  width: 100%;
+  height: auto;
+  color: var(--accent);
+  /* Clipped to its own box so the animated sweep never paints off-screen. */
+  overflow: hidden;
+}
+
+/* The words are groups of paths now, not <text>, so there is no type to set —
+   only a fill, which the letters inherit from the group. Everything that used
+   to be here (font-family, font-size, letter-spacing) described a wordmark set
+   in the body face, which is what this stopped being. */
+.cc-logo__word {
+  fill: var(--ink);
+}
+
+.cc-logo__word--two {
+  fill: var(--accent);
+}
+
+/* The rail runs the full height of the type block at the SVG's left edge, and
+   the tagline immediately below the logo carries a 2px left border in the same
+   token — so the two are one continuous line down the side of the whole title
+   stack rather than a logo and, separately, a quoted paragraph. */
+.cc-logo__rail {
+  fill: var(--accent-deep);
+}
+
+/* The arcade of lancet arches between the two words and the impost they stand
+   on. Both are kept well down the value ramp: they are the mark's architecture
+   and they have to lose to the letterforms at every size, or the lockup stops
+   being a word. The rose window's tracery is held to the same rule and is set
+   with the rest of the ring below, because the ring is no longer the lockup's
+   alone. */
+.cc-logo__arcade {
+  fill: none;
+  stroke: var(--accent-deep);
+  stroke-width: 3;
+}
+
+.cc-logo__impost {
+  fill: var(--accent-deep);
+}
+
+/* --- the rose window, wherever it is drawn ------------------------------- */
+
+/* Blockified wherever it lands, so the mark never picks up the descender space
+   an inline SVG would sit on. Colour is the caller's: inside the lockup it
+   inherits the accent `.cc-logo` already sets. */
+.cc-ring {
+  display: block;
+}
+
+/* These were `.cc-logo__*` and only the lockup could wear them. The mark is now
+   drawn by one function for both the lockup and the boot screen, so its dress
+   is one set of rules too. `transform-origin` is not here any more: the mark is
+   drawn about whatever centre its caller gives it, and the origin therefore has
+   to be a property of the instance, so the drawing code writes it inline. */
+.cc-ring__tracery {
+  stroke: var(--accent-deep);
+  stroke-width: 2.5;
+  fill: none;
+}
+
+.cc-ring__band {
+  animation: cc-spin 22s linear infinite;
+}
+
+/* The inner ring runs the other way. Two rings turning together read as one
+   spinning disc; turning against each other they read as a mechanism, which is
+   the half of "machine cathedral" the arches do not carry. */
+.cc-ring__band--inner {
+  animation-duration: 14s;
+  animation-direction: reverse;
+}
+
+.cc-ring__ember {
+  fill: var(--accent-hot);
+  animation: cc-ember 2.6s steps(2, end) infinite;
+  opacity: calc(0.35 + 0.65 * var(--flash));
+}
+
+.cc-logo__sweep {
+  fill: rgba(255, 226, 178, 0.16);
+  animation: cc-sweep 6.5s var(--ease) infinite;
+  opacity: var(--flash);
+}
+
+@keyframes cc-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes cc-ember {
+  0%, 60% { opacity: 1; }
+  61%, 100% { opacity: 0.25; }
+}
+
+@keyframes cc-sweep {
+  0%, 55% { transform: translateX(0); opacity: 0; }
+  62% { opacity: var(--flash); }
+  85%, 100% { transform: translateX(560px); opacity: 0; }
+}
+
+.cc-title__tag {
+  margin: 0;
+  font-size: var(--type-2);
+  color: var(--ink-dim);
+  letter-spacing: 0;
+  border-left: calc(var(--px) * 2) solid var(--accent-deep);
+  padding-left: var(--space-2);
+}
+
+.cc-title__menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.cc-title__seed {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border: var(--line) solid transparent;
+}
+
+.cc-title__seed.is-focus {
+  border-color: var(--accent);
+}
+
+.cc-title__meta {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  color: var(--ink-faint);
+  text-transform: uppercase;
+}
+
+/* --------------------------------------------------------------------------
+   3. Pause
+   -------------------------------------------------------------------------- */
+
+.cc-pause__plate {
+  position: relative;
+  /* Was min(430px, 46vw), then min(520px, 54vw). Every token this plate is
+     built from — the type ramp, the spacing ramp, the COPY button — is a
+     clamp() that reaches its ceiling somewhere around 1600px of viewport
+     width, but the plate itself was a fixed 430px. At 1920x1080 that meant the
+     contents were as large as they ever get while the box was not, and the RUN
+     SEED row overflowed: the caption broke to RUN / SEED and the seed itself
+     was ellipsised down to CINDER-TEST-…, on the one row whose entire job is
+     showing a seed you can read back. The narrow rung of the shared ladder is
+     560px, which still clears the widest seed the generator makes
+     (CINDER-XXXX-YYYY) with the caption and COPY beside it. */
+  width: var(--modal-sm);
+}
+
+.cc-pause__where {
+  margin: 0;
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  color: var(--ink-faint);
+  text-transform: uppercase;
+  /* Pure text, no translucent decoration sharing the box, so the alpha
+     threshold has nothing to delete. See --crisp in base.css. */
+  filter: var(--crisp);
+}
+
+.cc-seed {
+  display: flex;
+  align-items: center;
+  /* RUN SEED, the seed itself and COPY. The first pair is a caption against a
+     value with nothing between them, so it takes the label rule; COPY is a
+     button with its own edge and does not need it, but one gutter for the row
+     is worth more than two rules for three children. */
+  gap: var(--label-gap);
+  /* The horizontal gutter was var(--space-2), a full step tighter than the
+     plate's own var(--space-5) padding, so COPY finished one small token away
+     from the row's edge and read as though it were hard against the plate. */
+  padding: var(--space-2) var(--space-3);
+  background: var(--plate-sunk);
+  border: var(--line) solid var(--edge-low);
+  border-top-color: rgba(255, 226, 178, 0.20);
+}
+
+/* RUN SEED is a fixed caption, not a column that may be squeezed. When the row
+   ran out of width, flex-shrink picked the caption to sacrifice and broke it
+   over two lines while the seed beside it was still being ellipsised — both
+   halves degraded at once, and the caption is the half that never needed to. */
+.cc-seed .cc-label {
+  flex: none;
+  white-space: nowrap;
+}
+
+.cc-seed__value {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--cc-font);
+  font-size: var(--type-2);
+  color: var(--accent-hot);
+  letter-spacing: var(--track-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  -webkit-user-select: all;
+  user-select: all;
+  /* Pure text, no translucent decoration sharing the box, so the alpha
+     threshold has nothing to delete. See --crisp in base.css. */
+  filter: var(--crisp);
+  cursor: text;
+}
+
+.cc-seed__copy {
+  width: auto;
+  flex: none;
+}
+
+/* --------------------------------------------------------------------------
+   4. Controls
+   -------------------------------------------------------------------------- */
+
+/* The flex column is the whole fix for this screen. `max-height: var(--modal-h)`
+   was already on it (see the ladder near the top of this file) but nothing
+   inside was allowed to shrink, so the body took its natural height and the
+   reference rows painted straight through the plate's bottom edge: at 1440x900
+   the plate ended at y=852 and the last binding sat at y=1323, 423px below the
+   window. Not clipped, not scrollable — printed over the scrim and off the
+   screen. Every other plate on the ladder was already a flex column or a grid;
+   this one was the exception, and it had 73 text leaves to lose. */
+.cc-controls__plate {
+  width: var(--modal-lg);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.cc-controls__cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-5);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Heading fixed, list scrolling: the same shape as a loadout column. */
+.cc-ref {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.cc-ref__list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--px);
+}
+
+/* One character between the action and the binding, not four texels. With
+   `space-between` the gap is a floor and it only bit once the plate stopped
+   having slack, which the old CSS-pixel modal ladder guaranteed at every
+   resolution above 1366x768: Swap weapon█F / Mouse Wheel at 1920x1080, and
+   fourteen of the sixteen gamepad rows at 2560x1440. */
+.cc-ref__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--label-gap);
+  padding: var(--px) 0;
+  border-bottom: var(--line) dotted rgba(196, 176, 138, 0.14);
+}
+
+.cc-ref__action {
+  font-size: var(--type-2);
+  color: var(--ink-dim);
+}
+
+.cc-ref__key {
+  margin: 0;
+  font-size: var(--type-2);
+  color: var(--accent);
+  letter-spacing: var(--track-1);
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   5. Settings
+   -------------------------------------------------------------------------- */
+
+.cc-settings__plate {
+  width: var(--modal-md);
+  /* head / body, where the body is a flex column of scroller + BACK. The
+     scroller was sized with a hand-tuned `calc(100vh - 14rem)` that did not
+     match the real head and footer heights, so the last visible row was sliced
+     in half by the BACK button. The grid used to name three rows and only ever
+     had two children, which made that history harder to read than it needed to
+     be. The plate's own height now comes from the shared `--modal-h`, which is
+     the third time this measure has moved and the first time it has moved for
+     the same reason as every other screen's. */
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-height: 0;
+}
+
+/* The scroller sits inside a positioned port so the edge marks below can be
+   pinned to the scrollport. A pseudo-element on the scroller itself would be
+   painted in the scrolling coordinate space and slide away with the content,
+   which is exactly the wrong behaviour for a mark that means "there is more".
+   The port also reserves a strip at each end that the scroller does not
+   occupy, so the marks have somewhere of their own to stand. They used to be
+   painted over the scrollport, and each was `var(--space-6)` deep — 38px at
+   1366x768 — of black-to-transparent scrim, with the bottom one carrying an
+   amber caret across the middle of that band. Whatever row happened to be at
+   the fold wore it, and on a segmented control that is a scrim down its lower
+   half and a caret straight across its face. Nothing scrolls through the
+   strips now, so a mark cannot be over a control at all. */
+.cc-port {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  /* Explicitly grow as well as shrink: with the default `0 1 auto` the port was
+     only ever the right height because the list inside it happens to be far
+     taller than the plate, so all the sizing came from shrink. A shorter list
+     would have left BACK floating in the middle of the body. */
+  flex: 1 1 auto;
+  min-height: 0;
+  /* Both ends are `--space-4` so the two edge strips are the same depth and the
+     caret in each has the same room. The top used to be `--space-3`, which fit
+     the old 2-texel chevron and nothing taller. */
+  padding-block: var(--space-4);
+}
+
+.cc-port__scroll {
+  /* Without this the list is simply clipped. On settings the rows that fall
+     off the bottom include REDUCED MOTION, HIGH CONTRAST BULLETS and RESET
+     SAVE - the accessibility options and the one destructive action. */
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  /* `none`, and `.cc-port__bar` below replaces it.
+   *
+   * The measured state of the settings panel at 1920x1080 was 654px of
+   * scrollport over 2634px of list - 24.8% of it reachable, 3.5 rows of 15 -
+   * and the entire affordance for the other 75.2% was a 3px amber rule and a
+   * 12x9px chevron: 90 square pixels of ink on a 2.07-megapixel frame.
+   *
+   * There was meant to be a scrollbar too. base.css styles one - 3 texels wide,
+   * `--plate-sunk` track, `--accent-deep` thumb - and it has never painted a
+   * pixel: `offsetWidth - clientWidth` on this scroller measures 0. That is not
+   * `scrollbar-width: thin` misfiring. A bare `overflow-y: auto` div with no
+   * scrollbar properties at all measures a 0px gutter in the same browser, so
+   * this Chrome composites overlay scrollbars, which are transparent at rest -
+   * and at rest is the only state a capture, a gate or a player opening the
+   * panel ever sees. Those `::-webkit-scrollbar` rules are dead code wherever
+   * that is true, and on a machine where they are not, they would paint a
+   * second bar beside this one. Turned off here so exactly one bar exists in
+   * both environments, and `.cc-port__bar` is draggable so nothing the
+   * native one did is lost.
+   *
+   * This is why the rule moved out of `.cc-settings__scroll` and became the
+   * port's own: the loadout columns, the credits list and the controls sheet
+   * were all bare `overflow-y: auto` boxes with the same invisible bar, and
+   * between them they cut 476 text leaves across twelve resolutions with no
+   * mark of any kind saying so. */
+  scrollbar-width: none;
+  scrollbar-color: var(--accent-deep) transparent;
+  /* Nine texels: five for the bar, four of gutter between it and the last
+     glyph of the longest row. The bar is positioned against the PORT, so this
+     is the only thing keeping the list out from under it. */
+  padding-right: calc(var(--px) * 9);
+  min-height: 0;
+  /* The port's reserved strip already keeps the bottom mark off the last row,
+     so this is only the breathing space between the final row and the rule.
+
+     `--cc-tail` is Menus.ts's, and it is the few pixels that stop the TOP edge
+     cutting anything at the very bottom of the list. Mandatory snapping clamps
+     a snap offset into the scroll range, so the end of the list is the one
+     resting position snapping has nothing valid to align to, and the top edge
+     cut whatever line happened to be there - 3.1px into an 11px note at
+     1366x768 before this existed. */
+  padding-bottom: calc(var(--space-3) + var(--cc-tail, 0px));
+  /* Keyboard focus reveals and snap positions both stop a row clear of the
+     scroller's own edges. Without it, DIFFICULTY came to rest cut through its
+     own vertical midline by the BACK bar at 1366x768, with nothing on screen
+     saying the list continued past the cut.
+
+     The block-start term is deliberately the same token as the flex `gap` the
+     scrolling lists use, and that is the whole reason it is var(--space-1) and
+     not something more generous. A start-aligned snap offset puts a row's top
+     edge exactly one scroll-padding below the scroller's top edge, so setting
+     that padding equal to the gutter between rows puts the top edge exactly on
+     the PREVIOUS row's bottom edge - the same boundary the fold lands on at the
+     other end. At var(--space-2) it landed 4px inside the previous row
+     instead, which was still clear of that row's glyphs but only by about 3px
+     and only by arithmetic that nothing stated. */
+  scroll-padding-block: var(--space-1) var(--space-4);
+  /* Menus.ts shortens the scroller to land its bottom edge on a row boundary.
+     A margin rather than a height so the flex sizing above still does the work
+     and the port keeps its own box, which is what stops the button below from
+     moving every time the fold changes. */
+  margin-bottom: var(--cc-fold, 0px);
+}
+
+/* Settings' own list rhythm and its own snapping. Everything above is shared
+   with the loadout columns, the credits list and the controls sheets; these two
+   are not, and the snapping is the reason they are not.
+
+   Mandatory, not proximity. Proximity only settles a scroll that had already
+   stopped near a boundary, so the state the captures are taken in - the list at
+   rest at the top - was snapped while a scroll that stopped anywhere else was
+   not, and the top edge cut whatever row it landed in. Mandatory costs a wheel
+   flick the right to stop between rows; it does not cost it distance, because a
+   fling still travels past as many snap points as it was thrown.
+
+   Every snap area is start-aligned, which matters for more than the top edge: a
+   start-aligned snap offset is a position in the CONTENT, so it does not move
+   when Menus.ts changes this element's height below. Were these aligned to
+   `end` the two mechanisms would chase each other.
+
+   And it stays on THIS list, because mandatory snapping is only safe where
+   every snap area is shorter than the scrollport. A settings row is. A loadout
+   column's children are four blocks - WEAPONS, the weapon cards, THIS RUN, the
+   stat table - and if a block is taller than the port then mandatory snapping
+   makes the middle of that block the one place the scroller may not rest,
+   which is the same defect as the cut it replaced, wearing a scrollbar. */
+.cc-settings__scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  scroll-snap-type: y mandatory;
+}
+
+.cc-settings__scroll > * {
+  scroll-snap-align: start;
+}
+
+/* The affordance this replaces was `mask-image` fading the last 8% of the
+   scroller from opaque to 20% alpha. On a plate whose body is already near
+   black, fading dark text toward a dark ground is not a signal — the capture
+   at 1366x768 shows nothing at all where that fade is supposed to be. These
+   marks are lit instead of dimmed: an amber rule sitting exactly on the line
+   the scroller cuts, and an amber caret below it. There is no scrim left; a
+   scrim only ever had content to darken because the mark was in the wrong
+   place, and now it is in a strip of its own. */
+.cc-port__edge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-2) var(--ease);
+}
+
+.cc-port__edge--top {
+  top: 0;
+  height: var(--space-4);
+  border-bottom: var(--line) solid rgba(255, 180, 90, 0.45);
+}
+
+/* Offset by the fold so the amber rule stays sitting exactly on the scroller's
+   bottom edge. Pinned to the port at a flat `bottom: 0` it would have stayed
+   put while the fold moved the list's last visible row up to a row height away
+   from it, and a "there is more below" mark floating in a gap reads as a rule
+   under nothing. */
+.cc-port__edge--bottom {
+  bottom: var(--cc-fold, 0px);
+  height: var(--space-4);
+  border-top: var(--line) solid rgba(255, 180, 90, 0.55);
+}
+
+/* A caret says "keep going" in a way a rule cannot, and it is the one part of
+   the mark that survives being looked at out of the corner of the eye. Both
+   ends carry one now; the top edge used to be a bare rule, so the only thing
+   that ever said "there is a direction to go" pointed one way.
+
+   Grown from 4x2 texels to 6x3 — 12x9px to 18x27px of ink at 1920x1080, which
+   is 3.6x the area — because the old one was measured at 90 square pixels and
+   was the whole affordance for three quarters of the list. Every stop is a
+   whole texel at both --px steps: on an 18x9px box 16.667% is 3px and 33.333%
+   is 3px; on the 12x6px box at --px: 2 they are 2px. */
+.cc-port__edge--bottom::after,
+.cc-port__edge--top::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  width: calc(var(--px) * 6);
+  height: calc(var(--px) * 3);
+  background: var(--accent);
+  /* Stepped, so every edge is axis-aligned on a texel: a 6x3-texel chevron,
+     6 texels wide, then 4, then 2. */
+  clip-path: polygon(
+    0 0, 100% 0,
+    100% 33.333%, 83.333% 33.333%,
+    83.333% 66.667%, 66.667% 66.667%,
+    66.667% 100%, 33.333% 100%,
+    33.333% 66.667%, 16.667% 66.667%,
+    16.667% 33.333%, 0 33.333%);
+}
+
+.cc-port__edge--bottom::after {
+  bottom: var(--px);
+  transform: translateX(-50%);
+}
+
+/* The same drawing flipped, so the two marks are one shape and cannot drift. */
+.cc-port__edge--top::after {
+  top: var(--px);
+  transform: translateX(-50%) scaleY(-1);
+}
+
+/* Menus.ts toggles these from the scroller's own scroll offset, so a mark is
+   only ever shown when there really is content on that side of the fold. */
+.cc-port.is-more-above .cc-port__edge--top,
+.cc-port.is-more-below .cc-port__edge--bottom {
+  opacity: 1;
+}
+
+/* --- the position indicator ----------------------------------------------- */
+
+/* The thing this panel actually lacked. A caret says "there is more"; it does
+   not say HOW MUCH more, or where in it you are, and at 24.8% visible those are
+   the two facts a player needs before they will keep pushing an arrow key. A
+   thumb one quarter the height of its track says both without a word of type.
+   Shown only while the list overflows, so it can never sit there meaning
+   nothing.
+
+   Aligned to the SCROLLER, not to the port: the port reserves a strip at each
+   end for the edge marks, and the scroller's own box is inset from it by
+   `padding-block` at the top and by `padding-block` plus the fold at the
+   bottom. Both terms are repeated here rather than derived, because there is no
+   way to ask CSS for a sibling's box. */
+.cc-port__bar {
+  position: absolute;
+  right: 0;
+  top: var(--space-4);
+  bottom: calc(var(--space-4) + var(--cc-fold, 0px));
+  /* Five texels, not three. At three the 1-texel border down each side left the
+     thumb a single texel of amber — measured 3px of ink at 1920x1080, a
+     hairline beside the 12px caret it exists to outrank. Five leaves three. */
+  width: calc(var(--px) * 5);
+  display: none;
+  background: var(--plate-sunk);
+  border: var(--line) solid var(--edge-low);
+  /* The bar is the only place on this screen a pointer can grab the list now
+     that the native overlay bar is off, so it takes pointer events even though
+     every other mark in the port refuses them. */
+  cursor: pointer;
+  touch-action: none;
+}
+
+.cc-port.is-scrollable .cc-port__bar {
+  display: block;
+}
+
+/* `top` and `height` are Menus.ts's, quantised to whole texels there. Solid,
+   not a ramp: a translucent gradient is dithered by Skia at one pixel and this
+   is a 9px-wide object. */
+.cc-port__thumb {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--cc-thumb-top, 0px);
+  height: var(--cc-thumb-h, 0px);
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.cc-settings__section {
+  margin-top: var(--space-3);
+}
+
+/* --- the volume tracks ---------------------------------------------------- */
+
+/* The tracks measured the same colour on both sides of the thumb — rgb(61,53,48)
+   at x=700, x=1100 and x=1250 on every row of 1920x1080-13-settings.png — so the
+   value was carried entirely by a 5-texel notch and a numeral.
+ *
+ * The fill was not missing. base.css paints one from `--fill`, Menus.ts already
+ * writes it, and the shipped build reports `--fill: 80%` inline on the master
+ * volume input and `80%` again when read back off the track pseudo-element. The
+ * track had nowhere to put it. Isolated in a standalone page at --px: 3px, five
+ * variants of the same rule, sampled at x+100 (left of the thumb) and x+560
+ * (right of it):
+ *
+ *   A  base.css exactly, `--fill: 80%` inline .............. L == R, no fill
+ *   B  the same with `--fill: 80%` declared ON the track ... L == R, no fill
+ *   D  the same with the stop hard-coded at 80% ........... L == R, no fill
+ *   C  identical gradient, track `height: calc(var(--px) * 4)`
+ *                        L = rgb(163,89,15) = --accent-deep, R = rgb(12,9,16)
+ *   E  an inset box-shadow band at the same height ....... L = rgb(163,89,15)
+ *
+ * B and D rule out the custom property and its inheritance; C and E differ from
+ * A only in height. `* { box-sizing: border-box }` plus `height: calc(var(--px)
+ * * 2)` plus `border: var(--line)` on all four sides leaves the track a content
+ * box exactly 0 texels tall, and Chrome clips the runnable track's background to
+ * it — so neither the gradient nor the `--plate-sunk` under it reached the
+ * frame. What the capture shows is the two 1-texel borders touching, which is
+ * why both sides read one colour: rgba(255,226,178,0.20) over `--plate-sunk`
+ * over the row is rgb(61,52,48), and that is the top border alone.
+ *
+ * Four texels, so the box is 1 border + 2 texels of track + 1 border and the
+ * fill has a band to live in. The thumb's `margin-top: calc(var(--px) * -2)`
+ * becomes exactly right at this height as a side effect: Chrome centres the
+ * track box in the input and hangs the thumb off its content edge, so at a
+ * 2-texel box the thumb sat one whole texel below the track's midline (measured
+ * at x=1158: thumb border box y=363..380, track y=366..371) and at a 4-texel box
+ * the two midlines coincide.
+ *
+ * NEEDS OWNER: the height belongs in `.cc-range::-webkit-slider-runnable-track`
+ * in base.css, which is another agent's file. Scoped to `.cc-row--slider` here
+ * instead — a deliberate specificity raise to (0,2,0), because that is the only
+ * way to outrank a rule in a file this agent does not own, and `.cc-range` is
+ * built nowhere but in `buildSettings`, so the scope is exact rather than
+ * incidental. */
+.cc-row--slider .cc-range::-webkit-slider-runnable-track {
+  height: calc(var(--px) * 4);
+}
+
+.cc-row--slider .cc-range::-moz-range-track {
+  height: calc(var(--px) * 4);
+}
+
+.cc-row--danger {
+  border-left-color: rgba(255, 91, 70, 0.4);
+}
+
+.cc-reset__confirm-box {
+  display: none;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.cc-row--danger.is-armed .cc-reset__confirm-box {
+  display: flex;
+}
+
+.cc-row--danger.is-armed .cc-reset__arm {
+  opacity: 0.4;
+}
+
+.cc-reset__warn {
+  flex: 1 1 auto;
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  color: var(--danger);
+  filter: var(--crisp);
+}
+
+.cc-reset__confirm,
+.cc-reset__cancel {
+  width: auto;
+  flex: none;
+}
+
+.cc-settings__back {
+  flex: none;
+}
+
+/* --------------------------------------------------------------------------
+   6. Reward cards
+   -------------------------------------------------------------------------- */
+
+/* Both of these carry `cc-plate` from Menus.ts now. They were bare flex boxes
+   sitting straight on the scrim, so when `.cc-plate` took on the HUD's
+   stamped-metal material — top sheen, scanline dither, diagonal fall, corner
+   rivet — every other screen got a surface and these two did not, which left
+   the two screens where the run is actually decided as the only flat ones in
+   the build. The measure moved from 1060px to the 1180px the LOADOUT plate
+   already uses, because at 1920x1080 the old box was 55% of the frame wide and
+   47% of it tall with nothing but scrim around it, and the cards read as
+   floating rather than as something the game had handed over. That 1180px is
+   now the widest rung of the shared ladder rather than a number of its own. */
+.cc-cards,
+.cc-shop {
+  position: relative;
+  width: var(--modal-xl);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* A floor under the card row so the plate is a stage and not a letterbox
+   strip: title, three cards and a footer measured about 370px at 1366x768,
+   which would have left a plate barely taller than the cards inside it. The
+   row is named `1fr` rather than left implicit so the cards are stated to take
+   that height instead of it depending on `align-content` resolving to stretch.
+   `.cc-card__foot` is already pinned with `margin-top: auto`, so the extra
+   height lands as air above the cost line — which is exactly where the cards
+   that happen to carry one line of effect text already put it.
+
+   The floor was `42vh` flat, and that is the same mistake the pause plate made
+   with its fixed 430px, run the other way round. A card's contents are built
+   entirely from the type and spacing ramps, every one of which is a clamp()
+   that stops growing somewhere around 1600px of viewport WIDTH — but the floor
+   was measured in viewport HEIGHT, so it kept growing after the contents had
+   stopped. At 1366x768 the floor is 322px against contents that want most of
+   it, which is the case it was picked for and is left exactly as it was. At
+   1920x1080 the same expression asks for 454px from contents that have not
+   grown past roughly 310px, and the screen reads as three tall empty
+   rectangles with the text pinned to the top of each.
+
+   `22rem` is a viewport-independent ceiling on the floor: rem does not track
+   the window, so `min()` picks 42vh wherever the window is short enough for
+   42vh to be the smaller term (768px tall and below, unchanged) and stops at
+   352px above that. 352px still leaves the row taller than its contents, so
+   the plate is still a stage and the cards still line up bottom-to-bottom;
+   it just stops being a hundred pixels of nothing per card. */
+/* minmax(0, 1fr) and not 1fr. A bare `1fr` is minmax(AUTO, 1fr), so a column
+   whose min-content is wider than its share grows and takes the difference from
+   its siblings: measured on the CINDER-TEST-01 offer at 1920x1080 the three
+   cards came out 360, 369 and 369 CSS pixels rather than 366 each, because two
+   of the three carried a longer unbreakable word. That is a card whose width
+   depends on which sigil landed in it, and none of the three widths was a whole
+   number of world texels — and a card is a flat plate, so every uninked row of
+   it is measured as one horizontal run the width of the box. */
+.cc-cards__row,
+.cc-shop__row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: 1fr;
+  gap: var(--space-3);
+  align-items: stretch;
+  /* Rounded DOWN to a whole texel. Both terms are still what the paragraph
+     above chose - this is a floor on emptiness, not a size, and re-deriving it
+     in texels would undo the 1366x768 case it was picked for - but a card is a
+     flat plate, so an off-grid floor puts the bottom edge of every card in the
+     row on a fraction of a texel. Measured at 1920x1080 the row asked for
+     352px against a --px of 3; it now asks for 351. `round()` is the same
+     mechanism .cc-hud uses to keep --seg-w on the grid. */
+  min-height: round(down, min(42vh, 22rem), var(--px));
+}
+
+/* ONE confirm/hint row for the family: the line that tells you what the keys do
+   on the left, the buttons on the right, always in that order.
+
+   SIGIL and the weapon comparison already read hint-then-buttons; TALLOW was
+   the mirror, with REROLL and LEAVE hard left and the hint trailing right. Two
+   screens a player moves between inside one room put the escape hatch on
+   opposite sides of the same plate. */
+.cc-modal__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.cc-modal__acts {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+
+/* `.cc-btn` is a full-width block by default, which is right in a menu column
+   and wrong in a footer row. */
+.cc-modal__act {
+  width: auto;
+  flex: none;
+}
+
+/* --- the card face ------------------------------------------------------- */
+
+/* One custom property per rarity so the edge, the pips and the word all read
+   the same value, and a card that somehow arrives with no `data-rarity` falls
+   to the bottom of the ladder rather than to an invalid colour. The tokens
+   themselves are base.css's; this only consumes them. */
+.cc-card { --rar: var(--rar-common); }
+.cc-card[data-rarity='rare'] { --rar: var(--rar-rare); }
+.cc-card[data-rarity='epic'] { --rar: var(--rar-epic); }
+.cc-card[data-rarity='legendary'] { --rar: var(--rar-legendary); }
+
+.cc-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-3) calc(var(--space-3) + var(--px) * 2);
+  /* The family wash is an inset band in the box-shadow and not a background
+     layer, because a TRANSLUCENT gradient is dithered by Skia at one pixel in
+     both axes even when its stops are hard — measured across a card at
+     1920x1080 it left the blurb and the name at 19% and 14% off-grid after
+     everything else on the card had reached zero. An inset box-shadow with no
+     blur is a solid fill and measures zero. */
+  background: var(--plate);
+  border: var(--line) solid var(--edge-low);
+  border-top-color: var(--edge-hi);
+  border-left-color: var(--edge-hi);
+  box-shadow:
+    inset 0 calc(var(--px) * 8) 0 0 color-mix(in srgb, var(--fam) 6%, transparent),
+    inset 0 0 0 var(--px) rgba(0, 0, 0, 0.55),
+    /* Hard, because a blurred drop shadow spreads across its neighbour: with a
+       ten-texel blur the SECOND card's shadow painted a ramp over the right
+       edge of the FIRST one, thirty pixels wide, and there are three cards in a
+       row. */
+    calc(var(--px) * 2) calc(var(--px) * 2) 0 rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+  animation: cc-card-in var(--dur-3) var(--ease) both;
+  animation-delay: calc(var(--i, 0) * 90ms);
+}
+
+@keyframes cc-card-in {
+  from { opacity: 0; transform: translateY(calc(var(--px) * 4)); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Rarity on the card's outer edge. `--fam` already owns the rail, the icon, the
+   top wash and the detail bar, so rarity had nothing left but a six-character
+   word in 11px tracked-out type in a corner — which is why a RARE and a COMMON
+   in the same row of three read as the same object until you stopped and read
+   them. The edge is the part of a card you see without looking at it.
+
+   Its own layer at `inset: -1px` — exactly over the card's 1px structural
+   border and outside the 5px family rail, which starts at the padding edge —
+   rather than folded into `box-shadow`, because `.is-focus` and `.is-pending`
+   both replace `box-shadow` outright and would have taken the rarity signal
+   with them. The top edge stays the brightest side, so the plate family's "1px
+   lit top edge" language survives; it is now lit in the rarity's colour. */
+.cc-card::after {
+  content: '';
+  position: absolute;
+  inset: calc(var(--px) * -1);
+  border: var(--line) solid color-mix(in srgb, var(--rar) 50%, transparent);
+  border-top-color: var(--rar);
+  pointer-events: none;
+}
+
+.cc-card__rail {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: calc(var(--px) * 2);
+  background: var(--fam);
+  /* A hard one-texel halo, not a blur. A blur radius IS a per-output-pixel
+     gradient: measured across the blurb of a card at 1920x1080 this glow laid a
+     ten-pixel ramp of ten different colours over the left edge of every row in
+     the card, which was the last thing keeping that element off the grid after
+     the plate, the scrim and the family wash had all been fixed. */
+  box-shadow: calc(var(--px) * 1) 0 0 color-mix(in srgb, var(--fam) 70%, transparent);
+}
+
+.cc-card:hover,
+.cc-card.is-focus {
+  background: var(--plate-2);
+  /* One texel, not three: the lift has to be a whole texel or the whole card
+     lands between the grid's rows for as long as it is focused. */
+  transform: translateY(calc(var(--px) * -1));
+  transition: transform var(--dur-1) var(--ease);
+}
+
+.cc-card:hover {
+  box-shadow:
+    inset 0 calc(var(--px) * 8) 0 0 color-mix(in srgb, var(--fam) 13%, transparent),
+    inset 0 0 0 var(--px) rgba(0, 0, 0, 0.55),
+    calc(var(--px) * 2) calc(var(--px) * 2) 0 rgba(0, 0, 0, 0.55);
+}
+
+/* Selection is amber, and it is amber because it is not anything else on this
+   card.
+ *
+ * The pass that raised this read the reward screen's two lit cards as "cyan
+ * means RARE and cyan means SELECTED" and asked for the shop's treatment to be
+ * ported over. Measured, neither half of that is true:
+ *
+ *   - rgb(89,209,240) is `UI.static` — the card's FAMILY — not a rarity. The
+ *     rare rarity is `--rar-rare` #6fb6e8, and it measures rgb(111,182,232) on
+ *     the solid top edge of card 1 at y=305 in 1920x1080-05-reward.png. All
+ *     three cards in that capture report data-family="static", so the cyan a
+ *     player sees on the unselected card is its 2-texel `.cc-card__rail`, which
+ *     every card in the row wears.
+ *   - the shop has no other treatment to port. It runs this same rule; its
+ *     selected card measured rgb(200,204,216) because that stock was IRON
+ *     family and `UI.iron` is #c8ccd8. A shop rolled from the static pool would
+ *     show the reward screen's defect exactly.
+ *
+ * So the fault is not a colour clash between two channels, it is that SELECTION
+ * WAS NEVER GIVEN A CHANNEL: it borrowed `--fam`, which is already spoken for by
+ * the rail, the icon, the top wash and the detail bar on every card in the row.
+ * Whenever the three offers share a family — the normal case for a district's
+ * sigil pool — the ring is drawn in the one colour that cannot mean "this one".
+ *
+ * It is `--accent` now, which is what every other focusable object in this
+ * layer already uses: `.cc-btn.is-focus` rings in it, `.cc-row.is-focus` grows
+ * an `--accent` caret in it, and `.cc-shop__item.is-pending` already rings the
+ * card itself in it. It is not any of the seven `CARD_COLOR` families and not
+ * any of the four rarities.
+ *
+ * OUTSIDE the box, not inset. An inset ring is painted under the card's own
+ * children, and `.cc-card__rail` is a real 2-texel element at `left: 0` with a
+ * 1-texel halo — it covers the whole left side of an inset ring, so the mark
+ * would have been present on three edges of four. Two texels of spread clears
+ * the 1-texel rarity edge `.cc-card::after` draws at `inset: -1px` and still
+ * stops 3px short of the neighbour's, in a 12px grid gap.
+ *
+ * The ring's geometry no longer scales with `--flash`. It used to be
+ * `calc(var(--px) * 1 * var(--flash))`, which is zero at FLASH INTENSITY 0 — a
+ * player who turns flashing off to be able to play at all lost the only mark
+ * saying which card ENTER would take. Two texels, always, at every setting.
+ *
+ * And no glow. `.cc-btn.is-focus` pairs its ring with
+ * `0 0 calc(var(--px) * 5 * var(--flash))`, and copying that here cost 0.1% on
+ * `pixel-grid`'s worst menu element: a 15px Gaussian IS a per-output-pixel
+ * gradient, and this card sits directly above `.cc-hint` on the shop plate, so
+ * the tail of the glow laid a 1-unit red ripple across 729px of plate 18px
+ * below the card — two runs of 382 and 347 at y=904, neither a multiple of the
+ * 3x upscale, in an element that had measured 0. A solid ring measures 0 again.
+ * A button is 6 texels tall and its glow has nowhere to go; a card is 590. */
+.cc-card.is-focus {
+  box-shadow:
+    inset 0 calc(var(--px) * 8) 0 0 color-mix(in srgb, var(--fam) 13%, transparent),
+    inset 0 0 0 var(--px) rgba(0, 0, 0, 0.55),
+    0 0 0 calc(var(--px) * 2) var(--accent),
+    calc(var(--px) * 2) calc(var(--px) * 2) 0 rgba(0, 0, 0, 0.6);
+}
+
+/* The second channel, and it costs no geometry: every card already prints
+   `N · ENTER` in `--ink-faint`, so the one card ENTER actually takes is the one
+   that lights its own key. Type, not hue — a reader who cannot separate amber
+   from `--crowns` (the cost line above it, #f0c04a) still sees one of three
+   footers step up the value ramp. */
+.cc-card.is-focus .cc-card__key {
+  color: var(--accent-hot);
+}
+
+.cc-card.is-disabled {
+  cursor: not-allowed;
+  filter: grayscale(0.7);
+  opacity: 0.5;
+}
+
+/* `--label-gap` is the floor under `space-between` here. COMMON and STATIC are
+   two words on one line, and at --space-2 the minimum between them was 2 texels
+   — which only showed once the card got narrow enough for `space-between` to
+   run out of slack. It did that at 1920x1080, where the old CSS-pixel modal
+   ladder made a card 122 texels wide; the same pair read clean at 1366x768,
+   where the card was 188. Both halves are fixed now: the rung is in texels, so
+   the card is 188 everywhere, and the floor is one character rather than two
+   texels if a longer family name ever eats the slack again. */
+.cc-card__head {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--label-gap);
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+}
+
+/* Rarity is coded by RARITY, not by family. `--fam` codes the family, and it
+   already owns the rail, the icon and the family label — using it here too
+   meant three COMMON offers from one family printed three identical labels,
+   while the LOADOUT screen was colour-coding rarity correctly two keypresses
+   away. The player learns the convention in the inventory and then cannot use
+   it on the one screen where they are choosing. */
+/* No `font-weight: 700`. CinderMono ships one weight, so asking for a second
+   made Chrome synthesise a bold by dilating the outline. Rarity is coded by
+   colour and by the pip ladder beside it, both of which survive one weight. */
+.cc-card__rarity { color: var(--rar); filter: var(--crisp); }
+.cc-card__family { color: var(--ink-faint); filter: var(--crisp); }
+
+.cc-card[data-rarity='legendary'] .cc-card__rarity {
+  text-shadow: 0 0 calc(10px * var(--flash)) var(--accent);
+}
+
+/* The pip row beside the rarity word. Four slots with N lit, not N pips, so the
+   card says where it sits on the ladder rather than only how good it is — you
+   can tell a 2-of-4 from a 3-of-4 across the table, which is more than a colour
+   alone gives anyone who has trouble separating the rare blue from the epic
+   violet. Deliberately not base.css's `.cc-pip`: that one is 8x8 and hard-wired
+   to `--shard` for the meta board's upgrade ranks. */
+.cc-card__rarity-box {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.cc-card__pips {
+  display: inline-flex;
+  flex: none;
+  gap: var(--px);
+}
+
+/* 10px tall so a pip stands about the cap-height of the rarity word beside it
+   and the two read as one object. The 1px border is inside the box — the reset
+   makes everything border-box — so a lit pip shows 3x8 of actual colour, which
+   is why the size is stated in px and not in em: at the bottom of the type ramp
+   an em-sized pip would have come out under 2px wide of fill. */
+.cc-card__pip {
+  width: calc(var(--px) * 2);
+  height: calc(var(--px) * 4);
+  background: var(--plate-sunk);
+  border: var(--line) solid rgba(0, 0, 0, 0.7);
+  box-shadow: inset 0 0 0 var(--px) rgba(196, 176, 138, 0.16);
+}
+
+.cc-card__pip.is-on {
+  background: var(--rar);
+  box-shadow: 0 0 calc(6px * var(--flash)) color-mix(in srgb, var(--rar) 55%, transparent);
+}
+
+/* A FIXED BAND, so three cards in a row share one baseline.
+ *
+ * The band used to be `padding: var(--space-2) 0` around whatever the icon
+ * happened to be, which meant its height was the icon's height — and because
+ * everything below it is pinned by `.cc-card__stat`'s flex-grow and the footer's
+ * auto margin, the whole lower half of each card hung off that one measurement.
+ * It also left roughly a hundred pixels of nothing between the head and the
+ * name on a 350px card, because the row's min-height had to make the plate a
+ * stage and the icon was not big enough to stand on it.
+ *
+ * 96px is stated, not derived: it is a multiple of 6 (a whole number of texels
+ * at both integer upscales) and it clears the 72px sprite with one --space-2 of
+ * air at 1920x1080. Stating it means the three icons in an offer row are on one
+ * line whatever sprites they are, which is the same reason `.cc-card__blurb`
+ * reserves three lines and `.cc-card__detail` reserves two. */
+.cc-card__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 96px;
+  flex: none;
+  color: var(--fam);
+}
+
+.cc-card__name {
+  margin: 0;
+  font-size: var(--type-4);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  color: var(--ink);
+  filter: var(--crisp);
+}
+
+.cc-card__blurb {
+  margin: 0;
+  font-size: var(--type-2);
+  color: var(--ink-dim);
+  line-height: var(--leading-prose);
+  /* Three lines, always, for the same reason .cc-card__detail below reserves
+     two: the flavour line is the only variable-height thing above the effect
+     box, so every line it does not use moves that box — and the box is a lit
+     sunk plate with a coloured rail, which is the strongest horizontal edge on
+     the card. Measured on the CINDER-TEST-01 offer at 1920x1080, CAPACITOR's
+     one-line flavour started its effect box 21px higher than the two-line
+     flavours either side of it, and at 1366x768 MAGNETIC WAKE's two-liner sat
+     18.7px below its one-line neighbours: three lit rectangles in a row of
+     three, none of them agreeing where to start.
+
+     Three and not two because three is what the longest flavour in the game
+     actually wraps to. Every one of the 33 sigil blurbs was measured in a real
+     card at both resolutions: 1366x768 runs 1-2 lines, but at 1920x1080 the
+     type ramp is at its 15px ceiling in a card that is no wider (364px against
+     368.7px), so four blurbs — "The arc jumps between burning bodies, and the
+     burning goes with it." among them — take a third line. Reserving two would
+     have left roughly one reward screen in three still ragged.
+
+     This costs the card nothing in height. The card is sized by the row's
+     min-height, not by its contents, and .cc-card__stat below absorbs whatever
+     the flavour does not use, so a reserved line moves slack out of the effect
+     box rather than making the card taller. */
+  min-height: 4.2em;
+  filter: var(--crisp);
+}
+
+/* ONE stat treatment. A card states two numbers — what this offer does, and
+   what you already hold of it — and it used to draw them as two different kinds
+   of object: the offer in var(--accent-hot) inside a sunk plate with the
+   family's rail down its left edge, and the holding in var(--good) ALL CAPS at
+   the bottom of the type ramp with no plate under it at all, loose against the
+   card's own ground. On PLATED HEART in the TALLOW capture that reads as an
+   effect and then a warning, which is exactly backwards: the second line is the
+   one piece of information that tells you the first line is worth taking twice.
+
+   They are now two lines in one plate on one rail, at one size and one case,
+   and the only difference left between them is colour and the word HELD. */
+.cc-card__stat {
+  padding: var(--space-2);
+  background: var(--plate-sunk);
+  border-left: calc(var(--px) * 2) solid var(--fam);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  /* The card is taller than its contents by design — the row carries a
+     min-height so the plate reads as a stage — and until this line every pixel
+     of that surplus came out as bare card between the effect box and the cost
+     footer. Measured on the CINDER-TEST-01 offer: 80.8px of empty plate at
+     1366x768 and 47.7px at 1920x1080, on a card only 322.5px and 352px tall.
+     The footer is pinned with margin-top: auto below, and an auto margin only
+     collects free space that flex-grow has already declined, so growing the box
+     here takes the surplus first and the footer's margin resolves to zero.
+
+     Into this box rather than into the icon or the flavour because it is the
+     one child with an edge of its own: a bordered sunk plate reads as a panel
+     at any height, where the same air spent above the footer reads as a card
+     that ran out of things to say. It also lands the box's bottom edge on the
+     footer rule on all three cards at once, which is the other half of making
+     a row of three read as a set. */
+  flex: 1 1 auto;
+}
+
+.cc-card__stat-line {
+  margin: 0;
+  font-size: var(--type-2);
+  line-height: var(--leading-prose);
+  filter: var(--crisp);
+}
+
+.cc-card__detail {
+  color: var(--accent-hot);
+  /* Two lines, always. Effect text runs to one line on some offers and two on
+     others, and with three cards side by side that left one of them with a
+     ragged grey band the others did not have. Reserving the second line is the
+     difference between a set of cards and three cards that happen to be next
+     to each other. The plate's own padding moved out to `.cc-card__stat`, so
+     this reserves the two lines and nothing else now. */
+  min-height: 2.8em;
+}
+
+.cc-card__stack {
+  color: var(--good);
+}
+
+/* The tag is a pseudo-element rather than a span so the line's text content is
+   still exactly the holding it states, which is what a screen reader and the
+   menu tests both read off it. */
+.cc-card__stack::before {
+  content: 'HELD';
+  margin-right: var(--space-2);
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  color: var(--ink-faint);
+}
+
+.cc-card__stack.is-empty {
+  visibility: hidden;
+}
+
+.cc-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-2);
+  border-top: var(--line) solid var(--edge);
+}
+
+.cc-card__cost {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--crowns);
+  font-size: var(--type-2);
+  letter-spacing: var(--track-1);
+  /* Covers .cc-card__cost-n, which has no rule of its own and was the second
+     worst element in the UI at 89.6% off grid. Nothing here is translucent
+     decoration, so the threshold has only glyph edges to harden. */
+  filter: var(--crisp);
+}
+
+.cc-card.is-poor .cc-card__cost {
+  color: var(--danger);
+}
+
+.cc-card__key {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  color: var(--ink-faint);
+  filter: var(--crisp);
+}
+
+/* --------------------------------------------------------------------------
+   7. Shop
+   -------------------------------------------------------------------------- */
+
+/* The shop's own head rules are gone: TALLOW wears `.cc-plate__head` now, so
+   the rule, the padding and the baseline are the family's. The greeting keeps
+   only the one thing that is TALLOW's and not the family's — it is a line of
+   speech, so it is italic, where every other plate's caption is a label. */
+.cc-shop__greeting {
+  font-style: italic;
+  color: var(--ink-dim);
+}
+
+/* THE THREE NUMBER LOCKUPS: an icon, a big numeral, and a caption naming the
+   unit. TALLOW's purse, the run summary's shard award and the hub's shard
+   counter are the same object three times, and all three read `0ASH SHARDS`,
+   `400CROWNS`, `0ASH SHARDS EARNED` with two texels between the number and its
+   caption.
+
+   The container gap stays at --space-2 because the icon and the numeral are one
+   token - a coin against 400 is a currency mark, not two words. It is the
+   caption that needs a character of air, and the character it needs is one of
+   the NUMERAL's, not one of its own: `0` is set at --type-5, sixteen texels to
+   the em, and --label-gap's flat six would be half an advance beside it. So the
+   space is stated on the numeral, in the numeral's own em, and it is right at
+   every size the ramp can put there without anyone choosing a number:
+
+       0.75em          one advance of this face - the same 6-of-8 cells the
+                       bitmap alphabet advances by, which is where --label-gap's
+                       six texels came from in the first place
+       - var(--space-2)  because the flex gap already contributes that
+
+   Whole texels at every step, because every font-size on the ramp is 8 texels
+   times a whole number: 0.75em of --type-5 is 12 texels and of --type-4 is 6.
+   tools/label-gaps.mjs applies exactly this rule from the other side, measuring
+   the ink gap against 0.75em of the left run - so the stylesheet and the
+   instrument cannot disagree about what fused means. */
+.cc-shop__crowns,
+.cc-sum__shard-n,
+.cc-hub__shards {
+  margin-right: calc(0.75em - var(--space-2));
+}
+
+.cc-shop__purse {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--crowns);
+}
+
+.cc-shop__crowns {
+  font-size: var(--type-5);
+  letter-spacing: 0;
+  /* Pure text, no translucent decoration sharing the box, so the alpha
+     threshold has nothing to delete. See --crisp in base.css. */
+  filter: var(--crisp);
+}
+
+/* Inside the REROLL button, so no plate edge stands between the word and the
+   price: this is the one gutter on the shop that is pure text against text, and
+   at --space-2 it read REROLL20. */
+.cc-shop__reroll-cost {
+  color: var(--crowns);
+  margin-left: var(--label-gap);
+  /* Pure text, no translucent decoration sharing the box, so the alpha
+     threshold has nothing to delete. See --crisp in base.css. */
+  filter: var(--crisp);
+}
+
+.cc-shop__confirm {
+  display: none;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: var(--line) solid var(--danger);
+}
+
+.cc-shop__item.is-pending .cc-shop__confirm {
+  display: flex;
+}
+
+.cc-shop__item.is-pending {
+  box-shadow: inset 0 0 0 calc(var(--px) * 2) var(--accent), 0 calc(var(--px) * 4) calc(var(--px) * 11) rgba(0, 0, 0, 0.6);
+}
+
+.cc-shop__confirm-text {
+  flex: 1 1 auto;
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  color: var(--accent-hot);
+}
+
+.cc-shop__confirm-yes,
+.cc-shop__confirm-no {
+  width: auto;
+  flex: none;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--type-1);
+}
+
+/* --------------------------------------------------------------------------
+   8. Weapon comparison
+   -------------------------------------------------------------------------- */
+
+/* `.cc-cmp` carries `cc-plate` from Menus.ts now. It was the one modal in the
+   game built the other way up from the rest of the family: a bare wrap holding
+   three `cc-plate` boxes, so the screen read as three plates loose on the scrim
+   instead of one plate carrying its contents, which is how reward, shop,
+   settings, pause, loadout and both summaries are all built. */
+.cc-cmp {
+  width: var(--modal-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  /* The family max-height applies to this screen now, and a plate that can be
+     capped needs somewhere for the overflow to go rather than a clipped LEAVE
+     IT button. Adding it up from the type and spacing ramps this screen's
+     content lands well short of the cap at both target sizes, so this is the
+     guard and not the normal case. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+
+/* The two things the compare screen puts side by side are objects on that
+   plate, so they get the sunk-panel material `.cc-wep` and `.cc-starter`
+   already use inside the loadout and the hub — not a second plate. */
+.cc-cmp__inc,
+.cc-cmp__slot {
+  background: var(--plate-sunk);
+  border: var(--line) solid var(--edge-low);
+  border-top-color: rgba(255, 226, 178, 0.25);
+  padding: var(--space-3);
+}
+
+.cc-cmp__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.cc-cmp__inc-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.cc-cmp__icon {
+  color: var(--accent);
+  font-size: var(--type-5);
+}
+
+.cc-cmp__name {
+  margin: 0;
+  font-size: var(--type-4);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+}
+
+.cc-cmp__role {
+  margin: 0;
+  font-size: var(--type-2);
+  color: var(--accent);
+}
+
+.cc-cmp__flavor {
+  margin: var(--space-2) 0;
+  font-size: var(--type-2);
+  color: var(--ink-dim);
+  font-style: italic;
+}
+
+.cc-cmp__stats {
+  margin-bottom: var(--space-2);
+}
+
+.cc-cmp__alt {
+  margin: var(--space-2) 0 0;
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  color: var(--flux);
+  text-transform: uppercase;
+}
+
+.cc-cmp__slots {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.cc-cmp__slot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+}
+
+.cc-cmp__slot.is-empty .cc-cmp__slot-name {
+  color: var(--ink-faint);
+}
+
+.cc-cmp__slot-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cc-cmp__slot-name {
+  flex: 1 1 auto;
+  font-size: var(--type-3);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+}
+
+.cc-cmp__slot-tag,
+.cc-cmp__slot-dps {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  color: var(--ink-faint);
+}
+
+/* `.cc-modal__foot` is the layout now; this class is kept on the element only
+   as a hook, and the note inside it keeps the one property that is this
+   screen's own. */
+.cc-cmp__free {
+  margin: 0;
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  color: var(--ink-dim);
+  text-transform: uppercase;
+}
+
+.cc-btn--free {
+  color: var(--good);
+}
+
+/* --------------------------------------------------------------------------
+   9. Inventory
+   -------------------------------------------------------------------------- */
+
+.cc-inv__plate {
+  width: var(--modal-xl);
+  display: flex;
+  flex-direction: column;
+}
+
+/* 1.25 : 1.3 : 1, where it was 1 : 1.4 : 1. The left column is the only one of
+   the three whose contents cannot wrap freely — it is key/value rows in a
+   monospaced face, and the key is nowrap by definition — so it is the one that
+   has to be sized from its contents rather than given the smallest share. Its
+   widest row is ALT-FIRE against the longest word of the longest alt-fire name,
+   which at 7 texels a character with one --space-3 between them is 116 texels.
+   The old ratio gave it 317.0 CSS pixels at 1920x1080 and 321.8 at 1366x768 —
+   105 and 160 texels — and at 1920x1080 the LOADOUT screen clipped INFINITE,
+   AMMUNITION and the alt-fire lockup against the column edge.
+   The other two carry prose and sigil rows, both of which wrap. */
+/* `max-height: calc(100vh - 13rem)` is gone from here, and its 11rem twin is
+   gone from the tight-height block at the foot of this file. A rem is 16 CSS
+   pixels flat — the one unit in this stylesheet that tracks neither the
+   viewport nor the texel — so both were hand-tuned guesses at the height of a
+   head and a CLOSE bar they could not see, on a plate that is already a flex
+   column under `max-height: var(--modal-h)`. That is the mistake the settings
+   plate's comment records twice, and it guillotined a row here in the same
+   way. The plate's own max-height and `flex: 1 1 auto` size this now. */
+.cc-inv__cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.3fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--space-4);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Each column scrolls on its own inside its own `.cc-port`, so each carries the
+   same caret / rule / position bar the settings list does; the plate and the
+   page never scroll. Before the ports existed these three were bare
+   `overflow-y: auto` boxes, and this Chrome composites overlay scrollbars —
+   transparent at rest, and at rest is the state a player opening LOADOUT sees.
+   So the columns cut ROOMS CLEARED, BOSSES, DAMAGE DEALT, DAMAGE TAKEN, KILLS,
+   CROWNS and ASH SHARDS off the bottom with nothing on screen to say they were
+   there: 2 leaves at 1366x768, 19 at 1440x900, 31 at 3840x2160. */
+.cc-inv__col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+}
+
+/* The grid cell is the PORT now, not the column: a grid item has to be allowed
+   to be shorter than its content for the scroller inside it to have anything to
+   scroll, and `minmax(0, 1fr)` on the tracks only does half of that. */
+.cc-inv__port {
+  min-height: 0;
+  min-width: 0;
+}
+
+.cc-inv__col > .cc-h3 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--plate-solid);
+}
+
+/* `overflow: visible` and `padding-right: 0` used to be here to undo the
+   `.cc-scroll` class these two carried. They no longer carry it: a nested
+   scroller inside a scrolling column was a second, invisible fold inside the
+   first, and the column's port is the one place that decides where this list is
+   cut. */
+.cc-inv__weapons,
+.cc-inv__sigils {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  flex: 0 0 auto;
+}
+
+.cc-wep {
+  padding: var(--space-2);
+  background: var(--plate-sunk);
+  border-left: calc(var(--px) * 2) solid var(--accent-deep);
+}
+
+.cc-wep__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.cc-wep__name {
+  font-size: var(--type-3);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+}
+
+.cc-sig-group {
+  border-left: calc(var(--px) * 2) solid var(--fam);
+  padding-left: var(--space-2);
+}
+
+.cc-sig-group__head {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  color: var(--fam);
+  margin-bottom: var(--space-1);
+}
+
+.cc-sig {
+  padding: var(--space-1) 0;
+  border-bottom: var(--line) dotted rgba(196, 176, 138, 0.14);
+}
+
+/* Name, rarity and stack count are three text runs on one line, so the gutter
+   between them is the label rule. At --space-2 RARE█x1 sat 2 texels apart and
+   read as one token. */
+.cc-sig__head {
+  display: flex;
+  align-items: center;
+  gap: var(--label-gap);
+}
+
+.cc-sig__name {
+  flex: 1 1 auto;
+  font-size: var(--type-2);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+}
+
+.cc-sig__rarity {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  color: var(--rar-common);
+}
+
+.cc-sig[data-rarity='rare'] .cc-sig__rarity { color: var(--rar-rare); }
+.cc-sig[data-rarity='epic'] .cc-sig__rarity { color: var(--rar-epic); }
+.cc-sig[data-rarity='legendary'] .cc-sig__rarity { color: var(--rar-legendary); }
+
+.cc-sig__stacks {
+  font-size: var(--type-2);
+  color: var(--accent);
+}
+
+.cc-sig__detail {
+  margin: var(--px) 0 0;
+  font-size: var(--type-1);
+  color: var(--ink-dim);
+  line-height: var(--leading-prose);
+}
+
+.cc-inv__syn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.cc-syn {
+  padding: var(--space-2);
+  background: var(--plate-sunk);
+  border-left: calc(var(--px) * 2) solid var(--shard);
+}
+
+.cc-syn__name {
+  display: block;
+  font-size: var(--type-2);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  color: var(--shard);
+}
+
+.cc-syn__blurb {
+  display: block;
+  font-size: var(--type-1);
+  color: var(--ink-dim);
+  line-height: var(--leading-prose);
+}
+
+.cc-inv__relic-name {
+  font-size: var(--type-3);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.cc-inv__relic-text {
+  margin: var(--space-1) 0 0;
+  font-size: var(--type-1);
+  color: var(--ink-dim);
+  line-height: var(--leading);
+}
+
+/* --------------------------------------------------------------------------
+   10. Route map — compact, translucent, never fills the screen.
+   -------------------------------------------------------------------------- */
+
+.cc-screen--map.is-open {
+  display: block;
+  pointer-events: none;
+  /* Lighter than the full-screen menus: the map is designed to be readable
+     without stopping the fight, so it dims rather than covers. */
+  background: rgba(6, 5, 10, 0.42);
+}
+
+.cc-map {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  /* IN TEXELS, like every other plate on the modal ladder, and for the same
+     reason with one extra consequence. `min(60vw, 858px)` made this panel
+     614 texels wide at --px 1, 410 at --px 2, 286 at --px 3 and 143 at
+     --px 6 - so the map shrank against its own type as the display got
+     better, exactly like the CSS-pixel modal rungs did.
+
+     The extra consequence is the drawing inside it. The route SVG has a
+     computed viewBox and `width: 100%`, so its user-unit-to-pixel scale is
+     rendered width over viewBox width. With the width in CSS pixels that
+     scale was near-constant in PIXELS and therefore fell in TEXELS:
+     measured on the CINDER-TEST-01 route, 0.400 texels per unit at --px 2,
+     0.272 at --px 3 and 0.199 at --px 4. The band label came out 5.2, 3.5
+     and 2.6 texels tall for the same 13-unit type. With the width in texels
+     the scale is texels-per-unit = 384 / viewBoxWidth at EVERY step of the
+     ladder, so the map draws the same size relative to the world at every
+     resolution. Both terms of `min()` are texel-constant for the same
+     reason: the --px ladder guarantees a box of at least 640x360 texels, so
+     60vw is never below 384 texels and 62vh never below 223.
+
+     What this does NOT fix is that 384 / 969 is a fraction. See
+     .cc-map__band below. */
+  width: min(60vw, calc(var(--px) * 384));
+  max-height: min(62vh, calc(var(--px) * 223));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  /* The panel needs to be opaque enough to read on its own — it previously
+     leaned on `backdrop-filter: blur(2px)` for separation, which silently does
+     nothing on some compositing paths and left the route drawn straight onto
+     the floor texture with no luminance step at the panel edge at all. The fix
+     for that was a flat `rgba(11, 9, 16, 0.94)` fill plus a hand-written
+     border and shadow, which solved the legibility and created a second
+     problem: this element carries `cc-plate` from Menus.ts, and those three
+     declarations were quietly overriding the whole stamped-metal material —
+     sheen, dither, diagonal fall — that every other panel in the game wears.
+     `.cc-plate`'s own fill runs 0.94 to 0.96 alpha, so deleting the override
+     keeps every bit of the opacity the legibility fix was after and gives the
+     map the same surface as the rest of the family. */
+  pointer-events: auto;
+  /* An opaque ground UNDER the plate's material, not instead of it.
+     Measured on the shipped stylesheet with the panel composited over a white
+     patch and over a dark one and the two differenced: 0.94-0.96 alpha over a
+     0.42 scrim let up to 18 sRGB levels of the live world through, on a panel
+     that sits at 32 — a 56% step, which is why a floating damage number was
+     readable through the word ROUTE. The scrim over the fight stays light on
+     purpose, because this panel is meant to be read without stopping play; it
+     is the panel's own plate that had to stop being see-through. Declared as
+     `background-color` alone so it composites beneath the sheen, the scanline
+     dither and the diagonal fall that `.cc-plate` paints as background IMAGES
+     — the `background` shorthand here is what destroyed that material last
+     time. Over a dark room the composite moves by well under one level. */
+  background-color: var(--plate-solid);
+}
+
+.cc-map__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  border-bottom: var(--line) solid var(--edge);
+  padding-bottom: var(--space-1);
+}
+
+.cc-map__district {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  color: var(--accent);
+}
+
+.cc-map__canvas {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+/* The height cap is in texels too, and it has to be: if it binds instead of
+   the width, `preserveAspectRatio: meet` derives the scale from it, and a cap
+   in vh would put the resolution-dependence straight back. */
+.cc-map__svg {
+  width: 100%;
+  height: auto;
+  max-height: min(46vh, calc(var(--px) * 165));
+}
+
+/* District band label in the left gutter. `--node` carries that district's
+   accent, so the three bands are colour-keyed to the world the same way the
+   HUD and the door markers are.
+
+   NEEDS DESIGN, and the number is here so the next pass does not have to
+   re-measure it. `13px` inside an SVG is 13 USER UNITS, and one user unit is
+   384/969 = 0.396 texels on the CINDER-TEST-01 route, so this type sets a
+   5.15-texel glyph CELL of 0.64 texels. The whole type ramp is 8 texels to
+   the em and one texel to the cell (see base.css) and this is the only text
+   in the product that is not on it.
+
+   It is not fixed here because the fix is circular rather than fiddly. The
+   scale is 384 / viewBoxWidth, and viewBoxWidth is computed in Menus.ts as
+   `PAD * 2 + LABEL_W + ...` where LABEL_W is derived from this font's own
+   advance - so raising the font to 8 texels widens the gutter, which widens
+   the viewBox, which lowers the scale, which shrinks the font. Breaking that
+   loop means re-authoring the route map's coordinate system in texels: CW
+   96, RH 66, PAD 26, BAND_GAP 30 and the 22-column worst case all have to be
+   re-derived against a 640-texel floor, and the answer has to hold for every
+   route the generator can produce, not just this one. That is a design pass,
+   not a declaration.
+
+   The half that IS fixed is the half this round was about: the label is 5.15
+   texels at 1366x768, at 1920x1080 and at 2560x1440 alike, where it used to
+   be 5.20, 3.54 and 2.58. The map no longer shrinks as the display grows. */
+.cc-map__band {
+  fill: var(--node, var(--ink-dim));
+  font-family: var(--cc-font);
+  font-size: 13px;
+  letter-spacing: var(--track-1);
+}
+
+/* EVERY LINE IN THE ROUTE MAP IS A WHOLE TEXEL WIDE.
+
+   `stroke-width: 2` is two USER UNITS, and the SVG is scaled, so measured on
+   the shipped build these lines were 0.80 texels wide at 1366x768, 0.55 at
+   1920x1080 and 0.40 at 2560x1440 - finer than the thinnest mark the world
+   can draw, at every resolution, which is the same defect --line and --px
+   were introduced to remove from the rest of the UI. At 1920x1080 a route
+   edge was a 1.63-pixel antialiased smear.
+
+   `vector-effect: non-scaling-stroke` takes the stroke out of the scaled
+   coordinate system, so `stroke-width` is read in the final rendering space
+   and --px means exactly what it means everywhere else. The dash patterns go
+   with it: Chrome computes the dash array in the same non-scaled space, so a
+   bare `3 6` would have become three CSS pixels.
+
+   Node shapes and the here-marker are on the same rule below; the geometry
+   they enclose is still in user units, which is the part that NEEDS DESIGN -
+   see .cc-map__band. */
+.cc-map__rule,
+.cc-map__edge,
+.cc-map__shape,
+.cc-map__here {
+  vector-effect: non-scaling-stroke;
+}
+
+.cc-map__rule {
+  stroke: var(--edge-low);
+  stroke-width: var(--line);
+}
+
+.cc-map__edge {
+  stroke: rgba(196, 176, 138, 0.22);
+  stroke-width: var(--line);
+}
+
+.cc-map__edge.is-walked {
+  stroke: rgba(196, 176, 138, 0.42);
+}
+
+/* District-to-district link. Dimmer and dashed: it is a transition, not a
+   choice the player makes. */
+.cc-map__edge.is-cross {
+  stroke: rgba(196, 176, 138, 0.16);
+  stroke-dasharray: calc(var(--px) * 2) calc(var(--px) * 4);
+}
+
+.cc-map__edge.is-live {
+  stroke: var(--accent);
+  stroke-width: calc(var(--px) * 2);
+  stroke-dasharray: calc(var(--px) * 4) calc(var(--px) * 3);
+}
+
+/* One surface each. The plate is STATE — untouched, walked, cleared, offered,
+   here — and the glyph is the REWARD. They used to share both: the reward set
+   the glyph and then `.is-visited` overwrote it with the district accent and
+   `.is-cleared` overwrote that with white, so on the half of the map behind the
+   player the reward channel did not exist, and on the half in front of them it
+   was one 50%-alpha grey. Nothing in this block reads `--mark` except the
+   glyph, and nothing below reads it at all. */
+.cc-map__shape {
+  fill: rgba(10, 8, 14, 0.85);
+  stroke: rgba(196, 176, 138, 0.35);
+  stroke-width: var(--line);
+}
+
+/* Opaque, and its own value per kind — see NODE_MARK in Menus.ts for the ramp
+   and the measurements behind it. The fallback is the old grey, so a node whose
+   group somehow arrives without the property still draws. */
+.cc-map__glyph {
+  fill: var(--mark, rgba(196, 176, 138, 0.5));
+}
+
+.cc-map__node.is-visited .cc-map__shape {
+  fill: color-mix(in srgb, var(--node) 26%, rgba(10, 8, 14, 0.9));
+  stroke: var(--node);
+}
+
+/* Cleared is now a step on the plate rather than a repaint of the glyph. It
+   used to be `fill: rgba(255,255,255,0.8)` on the glyph, which is both the
+   brightest ink on the panel and a reward colour, spent on the one state where
+   the reward has already been collected. Two rungs of the same district hue —
+   26% walked, 44% cleared — say the same thing on a surface eight times the
+   area and leave the glyph to mean what it draws.
+
+   44 and not 52. The rung is the brightest ground any glyph has to sit on, so
+   it sets the floor for the whole reward ramp: measured on a CROWNS node, the
+   plate composites to rgb(138,98,44) at 52% and the gold glyph reads 3.19:1
+   against it, against 6.79:1 on the 26% rung. At 44% the same plate measures
+   rgb(118,84,39) and the glyph reads 4.02:1, while the walked-to-cleared step
+   is still 2.5x of luminance (0.041 to 0.103). Nothing on this panel is type,
+   so 3:1 is the bar, but a cleared node should not be the tightest contrast on
+   the screen for a reward the player has already taken. */
+.cc-map__node.is-cleared .cc-map__shape {
+  fill: color-mix(in srgb, var(--node) 44%, rgba(10, 8, 14, 0.9));
+  stroke: var(--node);
+}
+
+.cc-map__node.is-choice .cc-map__shape {
+  stroke: var(--accent);
+  stroke-width: calc(var(--px) * 2);
+}
+
+.cc-map__node.is-elite .cc-map__shape {
+  stroke-dasharray: calc(var(--px) * 3) calc(var(--px) * 2);
+}
+
+.cc-map__node.is-boss .cc-map__shape {
+  fill: rgba(40, 8, 14, 0.9);
+  stroke: var(--danger);
+  stroke-width: calc(var(--px) * 2);
+}
+
+.cc-map__node.is-current .cc-map__shape {
+  fill: color-mix(in srgb, var(--accent) 34%, rgba(10, 8, 14, 0.9));
+  stroke: var(--accent-hot);
+}
+
+.cc-map__here {
+  stroke: var(--accent);
+  stroke-width: var(--line);
+  stroke-dasharray: calc(var(--px) * 5) calc(var(--px) * 4);
+  animation: cc-spin 12s linear infinite;
+  transform-origin: center;
+  opacity: calc(0.4 + 0.6 * var(--flash));
+}
+
+.cc-map__node.is-focus .cc-map__shape {
+  stroke: #ffffff;
+  stroke-width: calc(var(--px) * 2);
+}
+
+.cc-map__foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  border-top: var(--line) solid var(--edge);
+  padding-top: var(--space-1);
+}
+
+.cc-map__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+/* The key now covers every glyph the route can draw, which is up to eight
+   entries rather than five, so it has to fit a row it did not have to fit
+   before. 0.10em is the tracking `.cc-label` was already cut back to for the
+   same reason — wide tracking is a display-type device and this is the bottom
+   of the ramp.
+
+   The fill is the point of the modifier. A bare `.cc-chip` is a transparent box
+   with an `--edge` border around a dim glyph, and an unvisited route node is a
+   dark box with a 0.35-alpha `--edge` stroke around a dim glyph — near enough
+   the same object that a key sitting a few pixels below the last row of nodes
+   read as five more of them. So the key is furniture instead: a raised slab a
+   step lighter than the plate, with its border almost off. Nothing on the map
+   is drawn that way. */
+.cc-chip--key {
+  background: var(--plate-3);
+  border-color: rgba(196, 176, 138, 0.14);
+  letter-spacing: var(--track-1);
+}
+
+/* The chip's glyph carries the map's ink, not `.cc-chip`'s `--ink-dim`, so the
+   key is a sample of the drawing rather than a monochrome paraphrase of it.
+   `.cc-icon--chip` fills with `currentColor`, so this is a colour change and
+   not a fill change. */
+.cc-chip--key .cc-icon--chip {
+  color: var(--mark, var(--ink-dim));
+}
+
+.cc-map__detail {
+  margin: 0;
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  color: var(--ink-dim);
+  text-transform: uppercase;
+}
+
+/* --------------------------------------------------------------------------
+   11 + 12. Summaries
+   -------------------------------------------------------------------------- */
+
+.cc-sum {
+  /* Was min(660px, 88vw). Each half of the stat grid got about 289px of that
+     at 1920x1080, and the widest pairing the grid can actually be asked to
+     print — the key FAVOURITE WEAPON against the value Warden Sidearm — needs
+     about 318px once the type is at its clamp ceiling. So the value broke onto
+     a second line, that grid row grew taller than the DAMAGE TAKEN row beside
+     it, and the two columns stopped reading as one table. 780px gives each
+     half about 349px, which clears the widest key/value pair in the set with
+     room left, and it is now the middle rung of the shared ladder rather than
+     a number only this screen knows — settings and credits sit at the same
+     measure, so the run summary reads as a member of the family at 40% of a
+     1920px frame instead of an undersized dialog nobody else agrees with.
+
+     It has moved once more, off the shared ladder, because the ladder cannot
+     hold this table any more. The eight rows are key/value pairs set in one
+     monospaced face at one texel of tracking, so their width is arithmetic and
+     not taste: the widest key is FAVOURITE WEAPON at 16 characters and the
+     widest value a 14-character weapon name, which at 7 texels a character with
+     one --space-3 between them is 214 texels of column. Two of those, a
+     16-texel gutter, 20 of padding and 2 of border come to 468. At --modal-md
+     the column was 333 CSS pixels against a row that wanted 366, and measured
+     at 1920x1080 the FAVOURITE WEAPON row overflowed its own column by 33
+     pixels and printed its value outside the plate.
+
+     Stated in texels rather than pixels so that the number of characters that
+     fits is the same at both upscales: 1404px at 1920x1080, 936px at
+     1366x768. */
+  width: min(calc(var(--px) * 468), var(--modal-w));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.cc-sum__banner {
+  margin: 0;
+  font-size: var(--type-5);
+  letter-spacing: var(--track-2);
+  text-transform: uppercase;
+  filter: var(--crisp);
+}
+
+.cc-sum--loss .cc-sum__banner { color: var(--hp); }
+.cc-sum--win .cc-sum__banner { color: var(--accent-hot); }
+
+.cc-sum__cause {
+  margin: 0;
+  font-size: var(--type-3);
+  color: var(--ink-dim);
+}
+
+.cc-sum__best {
+  display: none;
+  align-self: flex-start;
+  padding: var(--px) var(--space-3);
+  background: var(--accent);
+  color: var(--ink-invert);
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  animation: cc-pulse 1.4s var(--ease) infinite;
+}
+
+.cc-sum__best.is-on {
+  display: block;
+}
+
+@keyframes cc-pulse {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(calc(1 + 0.45 * var(--flash))); }
+}
+
+/* TWO COLUMNS THAT READ AS TWO COLUMNS.
+ *
+ * The gutter was `var(--space-4)`, which measured 20px at 1920x1080 between two
+ * ~349px columns. Each `.cc-kv` is its own grid item and its dotted leader does
+ * stop at its own right edge — the leader is not literally continuous, which is
+ * worth saying because it looks it — but 20px is under a fifth of the shortest
+ * key in the table, and a 20px hole in a dotted rule at the same y as the rule
+ * either side of it is not a hole the eye reports. "TIME 0:58 ROOMS CLEARED 1"
+ * read as one row of four items rather than as two rows of two.
+ *
+ * The gutter is now 16 texels — 48px at 1920x1080, 32px at 1366x768 — which is
+ * wider than the widest value in the column to its left, and the leader is
+ * clipped one texel short of each column's own right edge so that the value and
+ * the gutter never touch. Row gap stays zero: the rows ARE a table and the
+ * leaders are what hold them together vertically. */
+.cc-sum__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 calc(var(--px) * 16);
+}
+
+/* The leader dots stop two texels before the column ends, and they are dots
+   this stylesheet draws rather than a `dotted` border.
+ *
+ * `.cc-kv`'s border-bottom runs the full width of the grid item, so the left
+   column's last dot sat flush against the gutter and the right column's first
+   key began flush against the other side of it — which is the other half of why
+   the two columns read as one row. A border also gives no control over the
+   dots: their size, their spacing and their phase are the browser's, so at
+   1366x768 they were a different rhythm from the ones at 1920x1080.
+ *
+ * One texel on, one texel off, starting at the element's own left edge and
+   ending two texels short of its right. Scoped in :where() so it adds no
+   specificity over base.css's `.cc-kv` and can still be overridden the same
+   way that rule can. */
+:where(.cc-sum__grid) .cc-kv {
+  border-bottom: 0;
+  background-image: repeating-linear-gradient(90deg,
+    rgba(196, 176, 138, 0.30) 0 var(--px),
+    rgba(0, 0, 0, 0) var(--px) calc(var(--px) * 2));
+  background-repeat: no-repeat;
+  background-position: left bottom;
+  background-size: calc(100% - var(--px) * 2) var(--line);
+}
+
+/* Two of the eight values in this table are proper nouns and arrive in title
+   case — FAVOURITE WEAPON is WEAPONS[id].name and DISTRICT is DISTRICTS[id].name
+   — so "Warden Sidearm" and "Astral Ossuary" sat in a column that is otherwise
+   a run time, four integers and a CINDER-XXXX-XXXX seed. On the one screen the
+   game uses to read a run back to the player, two rows in a different case read
+   as two rows from somewhere else.
+
+   Cased here rather than at the two Menus.ts put() calls so the rule holds for
+   whatever row the table gains next, and so the accessible name and the menu
+   tests keep the real "Warden Sidearm" rather than a shouted copy of it. The
+   scope is in :where() so it contributes no specificity: this needs to sit
+   beside base.css's .cc-kv__v, not outrank it. */
+:where(.cc-sum__grid) .cc-kv__v {
+  text-transform: uppercase;
+}
+
+.cc-sum__shards {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--shard);
+}
+
+.cc-sum__shard-n {
+  font-size: var(--type-5);
+  filter: var(--crisp);
+}
+
+.cc-sum__beat {
+  margin: 0;
+  font-size: var(--type-2);
+  color: var(--ink-dim);
+  line-height: var(--leading);
+  font-style: italic;
+}
+
+.cc-sum__beat:empty {
+  display: none;
+}
+
+.cc-sum__actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+/* --------------------------------------------------------------------------
+   13. Hub stations
+   -------------------------------------------------------------------------- */
+
+.cc-screen--hub.is-open {
+  display: block;
+  pointer-events: none;
+}
+
+.cc-hub__bar {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-5);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--shard);
+  pointer-events: none;
+}
+
+.cc-hub__shards {
+  font-size: var(--type-4);
+}
+
+.cc-hub__panel {
+  position: absolute;
+  display: none;
+  flex-direction: column;
+  gap: var(--space-2);
+  pointer-events: auto;
+}
+
+.cc-hub__panel.is-open {
+  display: flex;
+}
+
+.cc-hub__altar {
+  left: 50%;
+  bottom: var(--space-5);
+  transform: translateX(-50%);
+  width: min(calc(var(--px) * 480), 92vw);
+}
+
+.cc-hub__altar-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.cc-starter {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  background: var(--plate-sunk);
+  border: var(--line) solid var(--edge-low);
+  border-top-color: rgba(255, 226, 178, 0.25);
+  cursor: pointer;
+}
+
+.cc-starter__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cc-starter__name {
+  font-size: var(--type-3);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+}
+
+.cc-starter__role {
+  margin: 0;
+  font-size: var(--type-2);
+  color: var(--accent);
+}
+
+.cc-starter__flavor {
+  margin: 0;
+  font-size: var(--type-1);
+  color: var(--ink-dim);
+  line-height: var(--leading-prose);
+}
+
+.cc-starter__lock {
+  margin: 0;
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  color: var(--danger);
+  text-transform: uppercase;
+}
+
+.cc-starter__lock:empty {
+  display: none;
+}
+
+.cc-starter__mark {
+  display: none;
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  color: var(--good);
+}
+
+.cc-starter.is-selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 var(--px) var(--accent);
+}
+
+.cc-starter.is-selected .cc-starter__mark {
+  display: block;
+}
+
+.cc-starter.is-focus {
+  box-shadow: inset 0 0 0 calc(var(--px) * 2) var(--accent-hot);
+}
+
+.cc-starter.is-disabled {
+  opacity: 0.5;
+  filter: grayscale(0.6);
+  cursor: not-allowed;
+}
+
+.cc-hub__upgrades {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(calc(var(--px) * 340), 88vw);
+  max-height: min(78vh, calc(var(--px) * 280));
+}
+
+.cc-hub__cost-note {
+  font-size: var(--type-2);
+  letter-spacing: var(--track-1);
+  color: var(--shard);
+}
+
+/* THE STATION and THE BOARD are the last two lists in the product that were
+   bare `.cc-scroll` boxes: a vh cap and a native overlay scrollbar this
+   Chrome paints transparent at rest. They are ports now, like the settings
+   list, the loadout columns, the credits and the two controls sheets, so a
+   player with more than a screenful of meta upgrades or run history is told
+   so. The cap is in texels for the same reason every other measure here is. */
+.cc-hub__meta-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: min(58vh, calc(var(--px) * 208));
+}
+
+.cc-meta {
+  padding: var(--space-2) var(--space-3);
+  background: var(--plate-sunk);
+  border-left: calc(var(--px) * 2) solid var(--shard);
+  cursor: pointer;
+}
+
+.cc-meta__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cc-meta__name {
+  flex: 1 1 auto;
+  font-size: var(--type-3);
+  letter-spacing: var(--track-1);
+  text-transform: uppercase;
+}
+
+.cc-meta__desc {
+  margin: var(--space-1) 0;
+  font-size: var(--type-1);
+  color: var(--ink-dim);
+  line-height: var(--leading-prose);
+}
+
+.cc-meta__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.cc-meta__cost {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--shard);
+  font-size: var(--type-2);
+}
+
+.cc-meta__lock {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  color: var(--danger);
+  text-align: right;
+}
+
+.cc-meta.is-focus {
+  background: rgba(185, 140, 240, 0.12);
+  box-shadow: inset 0 0 0 var(--px) var(--shard);
+}
+
+.cc-meta.is-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cc-meta.is-maxed {
+  border-left-color: var(--good);
+}
+
+.cc-hub__history {
+  right: var(--space-5);
+  top: 50%;
+  transform: translateY(-50%);
+  width: min(calc(var(--px) * 210), 40vw);
+  max-height: min(72vh, calc(var(--px) * 259));
+}
+
+.cc-hub__history-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: min(58vh, calc(var(--px) * 208));
+}
+
+.cc-run {
+  padding: var(--space-2);
+  background: var(--plate-sunk);
+  border-left: calc(var(--px) * 2) solid var(--hp);
+}
+
+.cc-run.is-win {
+  border-left-color: var(--good);
+}
+
+.cc-run__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.cc-run__badge {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  color: var(--hp);
+}
+
+.cc-run.is-win .cc-run__badge {
+  color: var(--good);
+}
+
+.cc-run__district {
+  flex: 1 1 auto;
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  color: var(--ink-dim);
+}
+
+.cc-run__when {
+  font-size: var(--type-1);
+  color: var(--ink-faint);
+}
+
+.cc-run__line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--px);
+}
+
+.cc-run__stat {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-1);
+  color: var(--accent);
+}
+
+.cc-run__cause {
+  margin: var(--px) 0;
+  font-size: var(--type-1);
+  color: var(--ink-dim);
+}
+
+.cc-run__foot {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--type-1);
+  color: var(--ink-faint);
+}
+
+.cc-run__seed {
+  font-family: var(--cc-font);
+  -webkit-user-select: all;
+  user-select: all;
+}
+
+.cc-hub__morrow,
+.cc-hub__dummy {
+  left: 50%;
+  bottom: var(--space-6);
+  transform: translateX(-50%);
+  width: min(calc(var(--px) * 310), 80vw);
+}
+
+.cc-hub__morrow-text {
+  margin: 0;
+  font-size: var(--type-3);
+  line-height: var(--leading);
+  color: var(--ink);
+}
+
+/* --------------------------------------------------------------------------
+   14. Dialogue
+   -------------------------------------------------------------------------- */
+
+.cc-screen--dialogue.is-open {
+  display: block;
+  pointer-events: none;
+}
+
+.cc-dlg {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--space-6) * 1.4);
+  transform: translateX(-50%);
+  width: min(calc(var(--px) * 330), 82vw);
+  padding: var(--space-3) var(--space-4);
+  background: var(--plate);
+  border: var(--line) solid var(--edge-low);
+  border-top-color: var(--edge-hi);
+  border-left-color: var(--edge-hi);
+  box-shadow: 0 calc(var(--px) * 4) calc(var(--px) * 12) rgba(0, 0, 0, 0.6);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.cc-dlg.is-focus {
+  box-shadow: inset 0 0 0 var(--px) var(--accent), 0 calc(var(--px) * 4) calc(var(--px) * 12) rgba(0, 0, 0, 0.6);
+}
+
+.cc-dlg__speaker {
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  color: var(--accent);
+  text-transform: uppercase;
+}
+
+.cc-dlg__text {
+  margin: var(--space-2) 0;
+  font-size: var(--type-3);
+  line-height: var(--leading);
+}
+
+.cc-dlg__more {
+  text-align: right;
+  font-size: var(--type-1);
+  letter-spacing: var(--track-2);
+  color: var(--ink-faint);
+  animation: cc-blink 1.6s steps(2, end) infinite;
+}
+
+@keyframes cc-blink {
+  0%, 50% { opacity: 1; }
+  51%, 100% { opacity: 0.25; }
+}
+
+/* --------------------------------------------------------------------------
+   15. Credits
+   -------------------------------------------------------------------------- */
+
+.cc-credits__plate {
+  width: var(--modal-md);
+  display: flex;
+  flex-direction: column;
+}
+
+/* The `max-height: calc(100vh - 14rem)` this replaces was the same guess the
+   loadout carried, and it cut the list at a line nothing had chosen: FONTS and
+   the whole licensing block below it were gone at every resolution measured,
+   with a transparent overlay scrollbar for an affordance. The plate is a flex
+   column under `--modal-h`, so the port takes what the head and BACK leave. */
+.cc-credits__scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.cc-credits__line {
+  margin: 0;
+  font-size: var(--type-2);
+  color: var(--ink-dim);
+  line-height: var(--leading);
+}
+
+/* --------------------------------------------------------------------------
+   Tight-height fallback: 1366x768 and anything shorter.
+   -------------------------------------------------------------------------- */
+
+@media (max-height: 800px) {
+  /* Settings is deliberately absent from this block. The plate is a grid, so
+     the scroller already takes whatever the head and the BACK bar leave; the
+     hand-tuned max-height that used to live here is what sliced the DIFFICULTY
+     header in half at 1366x768, and re-stating a height here is how it came
+     back the second time as a guillotined segmented control. */
+  /* Credits and the loadout are absent for the same reason settings is, and
+     they left for the same reason: both were re-stating a plate height in rem
+     that the plate's own flex column already knows, and both cut a row with it.
+     The three screens that used to hand-tune a height here now all take what
+     their head and their footer leave. */
+  .cc-card { padding: var(--space-2) var(--space-2) var(--space-2) calc(var(--space-2) + 6px); }
+  .cc-card__icon { padding: var(--space-1) 0; }
+  /* The map's own caps are in texels now and are derived from the 640x360
+     floor the --px ladder holds, so the short-screen case IS the base case
+     and a second vh number here could only disagree with it. */
+}
