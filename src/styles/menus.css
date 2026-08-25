@@ -2989,11 +2989,32 @@
   cursor: not-allowed;
 }
 
+/*
+ * Anchored LEFT, not centred, because the MASKSMITH it belongs to stands on
+ * the room's right-hand side.
+ *
+ * A panel covering other stations is what a modal does; a panel covering the
+ * station it BELONGS to breaks the link between the surface and the object the
+ * player is operating. This one did the latter completely: `left: 50%; top:
+ * 50%` put it dead centre, and at 1600x900 and 1680x1050 the world view is
+ * WIDER than the hub, so `CameraRig.clampAxis` slides the camera toward the
+ * player and lands the MASKSMITH at screen x 0.66 / 0.63 — straight under the
+ * plate. Measured by tools/hud-occlusion.mjs: 100% of the prop AND 100% of its
+ * label at both, 55.9% at 1440x900, 26.4% at 1366x768.
+ *
+ * A screen-centred panel and a camera that follows the player cannot both be
+ * right in a room the camera can fit. The panel is the one that can move.
+ *
+ * Do NOT "fix" this by shrinking the panel instead. That was tried: every hub
+ * panel was reduced to a 272x96-texel corner card, which took the metric to
+ * zero and took THE STATION from four legible meta upgrades to one, on top of
+ * the HUD's own bottom bar. The number improved and the screen got worse.
+ */
 .cc-hub__upgrades {
-  left: 50%;
+  left: var(--space-5);
   top: 50%;
-  transform: translate(-50%, -50%);
-  width: min(calc(var(--px) * 340), 88vw);
+  transform: translateY(-50%);
+  width: min(calc(var(--px) * 340), 46vw);
   max-height: min(78vh, calc(var(--px) * 280));
 }
 
@@ -3166,9 +3187,25 @@
 }
 
 .cc-hub__morrow,
+/*
+ * Nudged off the DUMMY's own prop, which stands bottom-centre.
+ *
+ * 7.2% of it sat behind this plate at 1280x720, 1920x1080, 2560x1440 and
+ * 3840x2160 — the four viewports where the world view is exactly the hub's own
+ * 20 units, so the room reaches both frame edges and a centred plate has
+ * nowhere to be that is not over something.
+ *
+ * TOP, not merely higher. The first attempt at this moved the plate up to
+ * `bottom: 78 texels` on the reasoning that raising it would clear the prop,
+ * and it landed the plate exactly ON the prop instead: 7.2% became 100% at
+ * three viewports. The dummy stands bottom-centre, the plate is 310 of 640
+ * texels wide, and every horizontal anchor still crosses it — so the only
+ * placement that clears a bottom-centre object is the opposite edge.
+ */
 .cc-hub__dummy {
   left: 50%;
-  bottom: var(--space-6);
+  top: var(--space-5);
+  bottom: auto;
   transform: translateX(-50%);
   width: min(calc(var(--px) * 310), 80vw);
 }

@@ -178,17 +178,107 @@ const MAX_STATION = 0.0;
  *                  statistic that moves by 5x on one build gets the gate
  *                  deleted, which is how the tool ended up outside it before.
  *
- *   marker         TWO ROWS THE HUD CANNOT MOVE OFF. Pinning the camera on the
- *                  marker took this population from sixteen failures to four,
- *                  and those four are two markers seen twice: the Furnace
- *                  Saint's 8.5-unit vent band and the Hollow Sun's 18-unit
- *                  Shadow Line. Both are drawn wider than the frame — the band
- *                  is 17 world units across against a 20-unit view — so they
- *                  reach the edges the plates are anchored to whatever the
- *                  plates do. The lever is a shorter attack or a wider view,
- *                  which is src/entities/brains/bosses.ts and the camera. The
- *                  other twelve rows are 0% and stable to a tenth across three
- *                  runs, so this population is one fix away from gateable.
+ *   marker         NOT ONE FIX AWAY FROM GATEABLE, AND THE PREVIOUS ENTRY HERE
+ *                  WAS WRONG ABOUT WHY. It said four things: (a) two rows the
+ *                  HUD cannot move off; (b) the band is 17 world units across
+ *                  against a 20-unit view; (c) the lever is a shorter attack or
+ *                  a wider view; (d) the other twelve rows are 0% and stable to
+ *                  a tenth across three runs, so this population is one fix
+ *                  away from gateable.
+ *
+ *                  (b) and (d) are refuted outright. (a) is true only in the
+ *                  sense that no HUD change reaches zero and false in the sense
+ *                  that there are not two such rows but twenty-four. (c) names
+ *                  the right knob by the wrong axis. Numbers for all four:
+ *
+ *                  (1) THE BAND IS NOT WIDER THAN THE FRAME. 17 against 20 is
+ *                  a fit. What clips it is DEPTH: a 54-degree camera spreads
+ *                  11.25 units of screen height over 11.25/sin(54) = 13.906
+ *                  units of FLOOR, so the half-view is 6.953 units deep against
+ *                  a boundary at 8.5. Sampled at 720 directions by
+ *                  tools/_p17_boundary.mjs, 60.8% of the
+ *                  8.5 boundary is inside the frame at 1920x1080; the depth-
+ *                  only prediction is 4*asin(6.953/8.5)/2pi = 61.0%, and not
+ *                  one direction is lost to WIDTH, because 8.5 < 10. "A wider
+ *                  view" is the wrong name for the lever. The lever is a taller
+ *                  one, and viewHeight is what sets the texel scale.
+ *
+ *                  (2) NO HUD CHANGE REACHES 0%, MEASURED RATHER THAN ARGUED.
+ *                  The marker mask is GL and does not move when CSS does, so
+ *                  one capture can be scored against as many HUD variants as
+ *                  you like (tools/_p17_counter.mjs). Against the vent band at
+ *                  1920x1080, baseline 15.48%:
+ *                      cc-boss top:0 -> the 7-texel pad   15.48   (no change)
+ *                      cc-boss at 60% width               13.40
+ *                      cc-tr at its min-width             13.58
+ *                      cc-tr hidden                       13.58
+ *                      cc-vitals hidden                   15.03
+ *                      bottom bar hidden                  10.34
+ *                      cc-boss hidden                      9.11
+ *                      EVERY plate hidden                  0.00
+ *                  Only the last one reaches zero. Taking the exact UNION of
+ *                  the painting rects in a boss frame rather than their sum —
+ *                  every small rect in this HUD is nested inside one of the
+ *                  eight plates, so the two happen to agree at 329832 px — the
+ *                  HUD owns 15.91% of 1920x1080, and wind-up markers are drawn
+ *                  on floor everywhere in it. A 0% ink bound is not a target
+ *                  this build is approaching. It is a bound the HUD's own
+ *                  existence forbids.
+ *
+ *                  (3) THE OTHER TWELVE ROWS ARE 0% BECAUSE OF WHERE THIS TOOL
+ *                  STANDS THEM. Every marker was held at the ARENA CENTRE with
+ *                  the camera on the arena centre — the one screen position no
+ *                  edge-anchored plate can reach. Walk the SMALLEST marker in
+ *                  the game across the arena instead, camera unmoved, and the
+ *                  Spitter's 0.75 edge reads 100.00% behind `cc-tr cc-plate` at
+ *                  (20.5, 3.5) and again at (21.5, 3.5); over the ossuary arena
+ *                  at 1920x1080, 20 of 216 on-screen walkable tile centres are
+ *                  over 50% covered and 47 of 216 are over 0
+ *                  (tools/_p17_stage.mjs). That is a real fight pose, not a contrivance: the
+ *                  camera follows the PLAYER, so "marker at the frame corner,
+ *                  camera at the arena centre" is exactly "player in the middle
+ *                  of the arena, Spitter in the corner" — and brains/fireGate.ts
+ *                  lets that Spitter shoot, because it is on frame. So the row
+ *                  could not see the defect it claims to own for eleven of its
+ *                  twelve subjects. That is this project's signature failure for
+ *                  the SIXTH time, and this time it was inside the instrument
+ *                  written to end it. Fixed below: owner-anchored markers are
+ *                  now swept across the arena and the row reports the WORST
+ *                  placement, with the centre reading printed beside it.
+ *
+ *                  (4) AND THE LINE'S 24% WAS A COINCIDENCE. `CONE_FACING`
+ *                  = -0.6 was chosen for a CONE in telegraph-contrast.mjs and
+ *                  inherited here. Swept through 32 aim angles at 1920x1080
+ *                  (tools/_p17_stage.mjs) the
+ *                  Shadow Line reads 0% in 9 of them, a mean of 9.08%, and its
+ *                  worst is 24.02% at facing -0.589 — which is the pinned value
+ *                  to within a fortieth of a radian, by luck. The three angles
+ *                  covered by `cc-tr` are 11.42 / 24.02 / 3.51; the other
+ *                  twenty covered angles are behind cc-boss, cc-vitals, cc-wpn,
+ *                  cc-relic, cc-ammo, cc-flux and cc-dash. So hiding cc-tr took
+ *                  the PINNED row to 0.00% while fixing one of twenty-three
+ *                  covered directions, and a gate on the pinned row would have
+ *                  called that fixed and defended it. The facing is swept now:
+ *                  sixteen angles PLUS the old pin, so the row can only ever
+ *                  read worse than history and never quietly better.
+ *
+ *                  What is gateable today is the instrument's own liveness —
+ *                  see `marker-integrity` below. The coverage number is
+ *                  measured, printed, and NOT gated, because a bound of 0 is
+ *                  unreachable and any other bound would be an allowlist with
+ *                  a number on it.
+ *
+ *   marker-integrity  THE HALF OF THE MARKER POPULATION THAT IS GATEABLE, AND
+ *                  the half this project has actually been bitten by. Not "how
+ *                  much of a marker is behind a plate" but "was every declared
+ *                  marker staged, held and DRAWN at all". A marker that
+ *                  `holdTelegraph` refuses, or that comes back under
+ *                  MIN_MARKER_PIXELS, is the instrument going quiet on a
+ *                  subject — the failure that let a gate measure an edge at 6.5
+ *                  for a whole round after the brain had moved to a 4.5-to-8.5
+ *                  band. It passes today at all 24 rows and it is in the gate
+ *                  from this round, so a marker cannot silently leave the
+ *                  measured population again.
  *
  *   hub-at-station 117 REAL FAILURES, ALL IN ANOTHER AGENT'S FILE. Every hub
  *                  panel covers other stations: THE ALTAR hides RECORDS, MORROW
@@ -198,18 +288,19 @@ const MAX_STATION = 0.0;
  *                  touch. Recording a hundred rows into an allowlist would make
  *                  them look handled.
  *
- * So `--gate=hub-arrival` gates the hub as the player finds it — the pose the
- * tutorial-panel fix was made in, so that fix cannot regress — plus the
- * instrument's own integrity for that population. Everything else is measured,
- * printed with its numbers, and marked `report`. The scope is a command-line
- * flag and it is spelled out in package.json, so the narrowness is the first
- * thing a reader of the gate list sees rather than a constant buried here.
+ * So `--gate=hub-arrival,marker-integrity` gates the hub as the player finds it
+ * — the pose the tutorial-panel fix was made in, so that fix cannot regress —
+ * plus the instrument's own liveness over every wind-up declaration in the
+ * game. Everything else is measured, printed with its numbers, and marked
+ * `report`. The scope is a command-line flag and it is spelled out in
+ * package.json, so the narrowness is the first thing a reader of the gate list
+ * sees rather than a constant buried here.
  *
  * Run it with no flag — `npm run audit:hudocc` — to gate everything.
  */
 const GATE_SCOPE = (process.argv.find((a) => a.startsWith('--gate=')) ?? '--gate=all').slice(7);
 const GATED = GATE_SCOPE === 'all'
-  ? new Set(['boss', 'marker', 'hub-arrival', 'hub-at-station'])
+  ? new Set(['boss', 'marker', 'marker-integrity', 'hub-arrival', 'hub-at-station'])
   : new Set(GATE_SCOPE.split(','));
 
 /**
@@ -252,15 +343,53 @@ const MARKER_PROGRESS = 0.5;
 /** The cone's aim, the same value telegraph-contrast.mjs pins it at. */
 const CONE_FACING = -0.6;
 
-/** Below this a marker is barely drawn and a percentage of it means nothing. */
+/**
+ * How many aim angles a `line` is swept through.
+ *
+ * A line is the one shape whose FACING decides which plate it runs into, and
+ * the tool used to hold it at CONE_FACING — a constant chosen for a cone. Swept
+ * through 32 angles the Shadow Line reads 0% in nine of them and 24.02% at
+ * -0.589, so the inherited -0.6 happened to be the worst angle in the game and
+ * nothing in the tool knew it.
+ *
+ * THE OLD PIN IS SWEPT WITH THE REST AND NOT REPLACED BY IT, and that is not
+ * belt-and-braces. A sixteen-angle grid steps by 0.393 rad and does not contain
+ * -0.589; measured at 1920x1080 the grid alone returns 17.43% at the arena
+ * centre, against the 24.02% the old single pin reported. A change to this
+ * instrument that made its own number smaller than the number the instrument
+ * it replaced would have printed is a change that hides a defect, whatever else
+ * it fixes. Including CONE_FACING makes the swept reading a strict superset of
+ * the old one — 24.02% at 1920x1080, 21.43% at 1366x768 — so the row can only
+ * ever get worse than history, never quietly better.
+ */
+const MARKER_FACINGS = 16;
+
+/**
+ * Below this a marker is barely drawn and a percentage of it means nothing.
+ *
+ * A row under it is a `marker-integrity` FAILURE and not a skipped row, and
+ * that scope is gated: a wind-up that stops being drawn must not be able to
+ * leave the measured population quietly, which is how a gate came to score an
+ * `edge` at 6.5 for a whole round after the brain had moved to a band.
+ */
 const MIN_MARKER_PIXELS = 500;
 
 /**
- * How much of a wind-up marker the HUD may cover: none.
+ * How much of a wind-up marker the HUD may cover: none — AND THAT BOUND IS NOT
+ * REACHABLE, WHICH IS WHY THIS POPULATION IS REPORTED AND NOT GATED.
  *
- * A kill-zone boundary is the most load-bearing graphic in the game and every
- * one of them is drawn on the FLOOR, in the middle of the frame, nowhere near
- * an edge a HUD plate has any business being anchored to.
+ * The rationale it used to carry was: a kill-zone boundary is the most
+ * load-bearing graphic in the game and every one of them is drawn on the FLOOR,
+ * in the middle of the frame, nowhere near an edge a HUD plate has any business
+ * being anchored to. The first half is true. The second half is false, and the
+ * whole bound rested on it. Wind-up markers are drawn wherever their owner is
+ * standing, 15.9% of the 640x360 frame at 1920x1080 is inside an opaque plate's
+ * border box, and measured against one fixed marker mask the ONLY HUD variant
+ * that reaches 0% is the one with every plate hidden (see the header).
+ *
+ * It is left at 0 rather than raised, because the number this row should print
+ * is the distance from a bound worth having, not a bound chosen to be met. A
+ * non-zero MAX_MARKER would be an allowlist with a number on it.
  */
 const MAX_MARKER = 0.0;
 
@@ -359,6 +488,46 @@ const problems = [];
 /** Every problem carries the population it belongs to; see GATE_SCOPE. */
 const problem = (scope, text) => problems.push({ scope, text });
 const scopeOfPose = (pose) => (pose === 'arrival' ? 'hub-arrival' : 'hub-at-station');
+
+/**
+ * Is this row a panel burying the station it BELONGS to?
+ *
+ * The distinction this function draws is the whole reason the station
+ * population is worth measuring, and getting it wrong cost a round.
+ *
+ * The first version of this instrument scored every station a panel covered.
+ * By that measure THE ALTAR hiding RECORDS was a failure identical in kind to
+ * THE STATION hiding the MASKSMITH, and 108 of the 120 rows were the former.
+ * An agent then did exactly what the number asked: it shrank every hub panel to
+ * a 272x96-texel card docked in a screen corner, because at four of the nine
+ * supported viewports the world view is 20 units across - the hub's own width -
+ * so the room fills the frame and there is nowhere else to put anything.
+ *
+ * The metric went 108 -> 0 and the screen got materially worse. THE STATION
+ * went from four meta upgrades legible at once to ONE, on the surface that IS
+ * the between-runs progression, and the card landed on top of the HUD's own
+ * bottom bar. That change has been reverted.
+ *
+ * A panel covering other stations while it is open is what a modal DOES. The
+ * player opened it; their attention is on it; the stations behind it are the
+ * things they chose not to look at. Scoring that as occlusion measures the
+ * feature.
+ *
+ * A panel covering ITS OWN station is a different thing and a real defect: it
+ * breaks the link between the surface and the object it belongs to, so the
+ * player cannot see what they are operating on. That is the case worth gating,
+ * and it was real - a dead-centre `.cc-hub__upgrades` sat straight on the
+ * MASKSMITH at 1600x900 and 1680x1050, where the view is wider than the room
+ * and the camera slides toward the player.
+ *
+ * So: own-station rows FAIL, other-station rows REPORT with the same numbers.
+ */
+function coversOwnStation(row) {
+  if (row.pose === 'arrival') return true;   // nothing is open; any cover is real
+  const open = String(row.pose).replace(/^at-/, '');
+  const station = STATIONS.find((st) => st.label === row.station);
+  return station !== undefined && station.kind === open;
+}
 
 for (const vp of VIEWPORTS) {
   const page = await browser.newPage({ viewport: { width: vp.width, height: vp.height } });
@@ -672,9 +841,88 @@ for (const vp of VIEWPORTS) {
     await page.evaluate(() => window.__cinder.debugApi.stopSteering());
     await page.waitForTimeout(400);
 
+    // WHERE THE MARKER IS ALLOWED TO STAND, AND WHY THAT IS A SEARCH.
+    //
+    // Every marker used to be held at the arena centre — the one screen
+    // position no edge-anchored plate can reach — and the row then reported
+    // that no plate was over it. See claim (3) in the header: the smallest
+    // marker in the game reads 100.00% behind `cc-tr cc-plate` two tiles into
+    // the arena's top-right, and 47 of 216 on-screen walkable tile centres put
+    // ink behind a plate.
+    //
+    // The search below is analytic and shape-agnostic: it projects the owner's
+    // position, takes the marker's declared radius as a screen ellipse, and
+    // ranks candidate tiles by the share of that ellipse's box which lies
+    // inside a painting rect. It is a SEARCH and nothing else — the number the
+    // row reports is still a pixel diff of the real frame at the position the
+    // search picked, so a bad heuristic costs a weaker worst case and can never
+    // invent one. Ranking by SHARE rather than by area is what stops it walking
+    // every marker into a corner where most of the ink is off frame.
+    const placementsFor = async (mk) => {
+      if (mk.anchor === 'arena') return [];
+      return page.evaluate(
+        ({ radius, paintersSrc }) => {
+          const g = window.__cinder;
+          const api = g.debugApi;
+          const w = g.world;
+          const room = w.room;
+          const cam = g.camera;
+          cam.snapTo(room.width / 2, room.height / 2);
+          const rects = (0, eval)(`(${paintersSrc})`)();
+          const W = window.innerWidth;
+          const H = window.innerHeight;
+          const p0 = api.project(0, 0, 0);
+          const p1 = api.project(1, 0, 0);
+          const p2 = api.project(0, 1, 0);
+          const ux = Math.abs(p1[0] - p0[0]) * W;
+          const uy = Math.abs(p2[1] - p0[1]) * H;
+          const out = [];
+          for (let ty = 0.5; ty < room.height; ty += 1) {
+            for (let tx = 0.5; tx < room.width; tx += 1) {
+              if (!w.tiles.walkable(Math.floor(tx), Math.floor(ty))) continue;
+              if (!api.cameraVisible(tx, ty)) continue;
+              const p = api.project(tx, ty, 0);
+              const cxp = p[0] * W;
+              const cyp = p[1] * H;
+              const bx0 = Math.max(0, cxp - radius * ux);
+              const bx1 = Math.min(W, cxp + radius * ux);
+              const by0 = Math.max(0, cyp - radius * uy);
+              const by1 = Math.min(H, cyp + radius * uy);
+              const area = Math.max(0, bx1 - bx0) * Math.max(0, by1 - by0);
+              if (area <= 0) continue;
+              let hit = 0;
+              for (const r of rects) {
+                const ix = Math.max(0, Math.min(bx1, r.x + r.w) - Math.max(bx0, r.x));
+                const iy = Math.max(0, Math.min(by1, r.y + r.h) - Math.max(by0, r.y));
+                hit = Math.max(hit, ix * iy);
+              }
+              out.push({ x: tx, y: ty, score: hit / area });
+            }
+          }
+          out.sort((a, b) => b.score - a.score);
+          return out.slice(0, 3).filter((c) => c.score > 0);
+        },
+        { radius: mk.r, paintersSrc: PAINTERS_SRC },
+      );
+    };
+
+    // A `line`'s facing is what decides which plate an 18-unit beam runs into,
+    // and it was pinned to a constant chosen for a CONE. Swept — see claim (4).
+    const facingsFor = (mk) => (mk.shape !== 'line'
+      ? [CONE_FACING]
+      : [
+        // The old pin first, so the swept reading is a strict superset of the
+        // number this instrument used to publish. See MARKER_FACINGS.
+        CONE_FACING,
+        ...Array.from(
+          { length: MARKER_FACINGS },
+          (_, k) => (k / MARKER_FACINGS) * Math.PI * 2 - Math.PI,
+        ),
+      ]);
+
     for (const m of MARKERS[district]) {
-      const s = await page.evaluate(
-        ({ mk, t, thr, paintersSrc, coneFacing }) => {
+      const measureAt = (at, facing) => page.evaluate(
+        ({ mk, t, thr, paintersSrc, coneFacing, place }) => {
           const g = window.__cinder;
           const api = g.debugApi;
           const w = g.world;
@@ -684,8 +932,17 @@ for (const vp of VIEWPORTS) {
           // reasons: the owner in the middle of the arena, every other body off
           // the field, and the player off the field too — a sprite drawn over a
           // ground marker is not the HUD.
+          //
+          // "The middle of the arena" is now the DEFAULT and not the only
+          // option: `place` stands the owner wherever the placement search sent
+          // it, with the camera still on the arena centre. The camera follows
+          // the PLAYER in play, so owner-away-from-centre with the camera at the
+          // centre is the pose "player in the middle, enemy over there" — which
+          // is most of every fight.
+          const ax = place ? place.x : room.width / 2;
+          const ay = place ? place.y : room.height / 2;
           const bossIndex = w.enemies.findIndex((e) => e.isBoss);
-          if (bossIndex >= 0) api.placeEnemy(bossIndex, room.width / 2, room.height / 2);
+          if (bossIndex >= 0) api.placeEnemy(bossIndex, ax, ay);
           for (const en of w.enemies) {
             if (!en.isBoss) { en.x = -50; en.y = -50; }
           }
@@ -703,11 +960,11 @@ for (const vp of VIEWPORTS) {
             // across drawn in the middle of the screen. The 44.72 was the Bell
             // Warden's own marker. Parked at -50 it cannot contribute.
             if (bossIndex >= 0) api.placeEnemy(bossIndex, -50, -50);
-            if (!api.spawnEnemyAt(mk.on, room.width / 2, room.height / 2)) {
+            if (!api.spawnEnemyAt(mk.on, ax, ay)) {
               return { error: `could not spawn ${mk.on} to own this marker` };
             }
             index = w.enemies.length - 1;
-            api.placeEnemy(index, room.width / 2, room.height / 2);
+            api.placeEnemy(index, ax, ay);
           }
           const anchor = mk.anchor === 'arena'
             ? { atX: room.width / 2, atY: room.height / 2 }
@@ -717,6 +974,51 @@ for (const vp of VIEWPORTS) {
             facing: coneFacing, index, ...anchor,
           });
           if (!held) return { error: `holdTelegraph refused ${mk.shape} ${mk.r}` };
+
+          // AND THE TWO CLOCKS THE WIND-UP IS DRAWN ON, WHICH WERE NOT PINNED.
+          //
+          // `Enemy.setState` pins `stateTime` and NOTHING ELSE — it does not
+          // touch `anim` or `animTime`, so `holdTelegraph` freezes the ramp and
+          // leaves the rest of the frame on the wall clock. Found the only way
+          // this is ever found: by running the finished tool twice and diffing
+          // its own rows. Before this pin, 1366x768 ossuary line 18 read 95.84%
+          // and then 89.80% on two runs of one build — six points on a
+          // statistic about a plate that had not moved — and five other rows
+          // moved by 0.1 to 0.3.
+          //
+          //   world.time  the closing ring is pushed with
+          //               `rotation: world.time * 0.9`, and the room's own
+          //               light rig runs on it, so both the ring's dash phase
+          //               and the lit floor the marker is composited over move
+          //               between runs. The mask is a threshold on |A - B|, so
+          //               a brighter floor under a translucent marker changes
+          //               which of its faint edge texels clear it.
+          //
+          //   animTime    the OWNER'S sprite is drawn over its own ground
+          //               marker, and which frame it is on decides how much of
+          //               that marker the sprite hides.
+          //
+          // The two are pinned together and the effect measured together: 19 of
+          // 24 rows are now bit-identical across two runs and the worst
+          // remaining spread is 1.23 points, down from 6.04. What is NOT pinned
+          // is `anim` — WHICH animation, as against how far into it — because
+          // choosing one would be picking a pose rather than freezing the one
+          // the fight produced, and the right place to settle that is
+          // `debugApi.holdTelegraph` in src/game/Game.ts, which is where every
+          // other telegraph instrument would get it too. NEEDS OWNER, and note
+          // that telegraph-contrast.mjs pins the water frame but neither of
+          // these, and marker-truth.mjs pins none of the three.
+          //
+          // Both are saved and put back before this evaluate returns, because
+          // the simulation keeps running between calls and a world clock left
+          // at zero is not a pose, it is a broken timer.
+          const owner = index !== undefined
+            ? w.enemies[index]
+            : w.enemies.find((e) => e.isBoss) ?? w.enemies[0];
+          const keepTime = w.time;
+          const keepAnim = owner ? owner.animTime : 0;
+          w.time = 0;
+          if (owner) owner.animTime = 0;
 
           // THE CAMERA IS PINNED ON THE MARKER, AND IT WAS NOT BEFORE.
           //
@@ -782,32 +1084,79 @@ for (const vp of VIEWPORTS) {
           }
           const worst = [...byName.entries()].sort((a, b) => b[1].n - a[1].n)[0] ?? null;
           cam.snapTo(keepCam.x, keepCam.y);
+          w.time = keepTime;
+          if (owner) owner.animTime = keepAnim;
           return {
             total,
             covered,
             pct: total ? +(100 * covered / total).toFixed(2) : 0,
             by: worst ? worst[0] : '—',
+            at: `${ax.toFixed(1)},${ay.toFixed(1)}`,
             camPinned: `${(room.width / 2).toFixed(2)},${(room.height / 2).toFixed(2)}`,
             camWas: `${keepCam.x.toFixed(2)},${keepCam.y.toFixed(2)}`,
           };
         },
         {
           mk: m, t: MARKER_PROGRESS, thr: MASK_THRESHOLD,
-          paintersSrc: PAINTERS_SRC, coneFacing: CONE_FACING,
+          paintersSrc: PAINTERS_SRC, coneFacing: facing, place: at,
         },
       );
-      if (s.error) {
-        problem('marker', `${vp.name} ${district} marker ${m.shape} ${m.r}: ${s.error}`);
+
+      // The centre reading FIRST and always, because it is the number every
+      // earlier round of this tool published and the two have to be comparable.
+      const centres = [];
+      for (const facing of facingsFor(m)) centres.push(await measureAt(null, facing));
+      const centreBad = centres.find((c) => c.error) ?? null;
+      const centreOk = centres.filter((c) => !c.error);
+      const centreWorst = centreOk.length
+        ? centreOk.reduce((a, b) => (b.pct > a.pct ? b : a))
+        : null;
+
+      // Then the placement search, and the same pixel diff where it points.
+      const candidates = await placementsFor(m);
+      const placed = [];
+      for (const c of candidates) {
+        for (const facing of facingsFor(m)) placed.push(await measureAt(c, facing));
+      }
+      // ---- INTEGRITY FIRST, AND IN ITS OWN GATED SCOPE ----
+      //
+      // "Was this declaration staged and drawn at all" and "how much of it is
+      // behind a plate" are different claims with different reachable bounds,
+      // and only the first one is gateable today (see the header). They are
+      // reported apart so the gate can hold the first without pretending to
+      // hold the second.
+      //
+      // Integrity is decided on the CENTRE samples and only on those. A marker
+      // stood at the edge of the arena legitimately loses ink to the frame, and
+      // scoring that as "the marker stopped being drawn" would turn the
+      // placement sweep into a source of false failures in the one scope that
+      // is gated. The centre placement clips nothing, so a thin centre sample
+      // means the declaration itself is not being drawn.
+      if (centreBad || centreOk.length === 0) {
+        problem('marker-integrity',
+          `${vp.name} ${district} marker ${m.shape} ${m.r}: ${(centreBad ?? {}).error ?? 'no usable sample'}`);
         continue;
       }
-      if (s.total < MIN_MARKER_PIXELS) {
-        problem('marker', `${vp.name} ${district} marker ${m.shape} ${m.r}: only ${s.total} px drawn`
-          + ' — too little to measure, so this marker was NOT covered by the gate');
+      const thinnest = Math.min(...centreOk.map((x) => x.total));
+      if (thinnest < MIN_MARKER_PIXELS) {
+        problem('marker-integrity', `${vp.name} ${district} marker ${m.shape} ${m.r}: staged at the arena`
+          + ` centre it drew only ${thinnest} px — too little to measure, so this marker was NOT`
+          + ' covered by the gate');
         continue;
       }
+      // A placement whose ink the frame has mostly eaten is a percentage of
+      // almost nothing; MIN_MARKER_PIXELS is the same floor, applied for the
+      // same reason it exists.
+      const usable = [...centreOk, ...placed.filter((p) => !p.error && p.total >= MIN_MARKER_PIXELS)];
+      const dropped = placed.filter((p) => p.error || p.total < MIN_MARKER_PIXELS).length;
+      const s = usable.reduce((a, b) => (b.pct > a.pct ? b : a));
       markerRows.push({
         viewport: vp.name, district, shape: m.shape, r: m.r,
         markerPx: s.total, pct: s.pct, by: s.by,
+        centrePct: centreWorst ? centreWorst.pct : 0,
+        at: s.at,
+        samples: `${usable.length}/${centres.length + placed.length}`,
+        dropped,
         camPinned: s.camPinned, camWas: s.camWas, from: m.from,
       });
     }
@@ -1090,17 +1439,33 @@ the largest plate in the product is on screen and the camera has centred the
 prop it might be covering. Only the first of the two used to be measured.
 
 MARKER rows are every declaration in tools/telegraph-markers.mjs, held through
-the real World.warn* path at progress ${MARKER_PROGRESS} with the owner in the middle of the
-arena and every other body, the player included, off the field. A marker that
-could not be held, or that drew fewer than ${MIN_MARKER_PIXELS} pixels, is a FAILURE and not a
+the real World.warn* path at progress ${MARKER_PROGRESS} with every other body, the player
+included, off the field. A marker that could not be held, or that drew fewer
+than ${MIN_MARKER_PIXELS} pixels AT THE ARENA CENTRE, is a marker-integrity FAILURE and not a
 skipped row — a gate quietly measuring nine of ten markers is how this project
 lost four rounds. camPinned is where the camera was put for the measurement
 and camWas is where the steering had actually left it: the gap between those
 two columns is the reading this row used to be.
 
+pct   is now the WORST of the samples below and not the arena-centre reading.
+centrePct is that arena-centre reading, kept beside it because it is the number
+      every earlier round of this tool published; where the two differ, the gap
+      is what standing every marker in the middle of the frame was hiding.
+at    where the owner stood for the worst sample, in world units.
+samples  usable / taken. Owner-anchored markers are held at the arena centre
+      and at up to three placements the search ranked highest, and a LINE is
+      swept through ${MARKER_FACINGS + 1} aim angles at each — its facing decides which plate an
+      18-unit beam runs into and it used to be a constant borrowed from a cone.
+      The vent band is anchored to the arena by its own brain, so it has exactly
+      one placement and that is not a limitation of this sweep.
+dropped  samples the frame edge had eaten below ${MIN_MARKER_PIXELS} px, which is a percentage
+      of almost nothing and is excluded from the worst rather than counted.
+
 gated: no boss over ${MAX_BOSS_WORST}% at its worst sample or ${MAX_BOSS_MEAN}% on the mean of a fight,
-and none under ${MIN_BOSS_SEEN}% seen at any sample; no wind-up marker over ${MAX_MARKER}%;
-no hub station over ${MAX_STATION}% in either pose.`);
+and none under ${MIN_BOSS_SEEN}% seen at any sample; every wind-up declaration staged, held
+and drawn (marker-integrity); no hub station over ${MAX_STATION}% in either pose.
+NOT gated, and the header says why with the counterfactual that settles it:
+the wind-up COVERAGE bound of ${MAX_MARKER}%, which no HUD short of no HUD can meet.`);
 
 let bad = 0;
 let reported = 0;
@@ -1124,13 +1489,19 @@ for (const r of markerRows) {
   const v = verdict('marker', { pct: { live: r.pct, bound: MAX_MARKER, dir: 'max' } });
   score(v);
   console.log(`  ${tag(v)} ${r.viewport} ${r.district} ${r.shape} ${r.r}:`
-    + ` ${r.pct}% behind ${r.by}  (${r.from})${v.note ? `  [${v.note}]` : ''}`);
+    + ` ${r.pct}% behind ${r.by} at (${r.at}), centre ${r.centrePct}%,`
+    + ` ${r.samples} samples  (${r.from})${v.note ? `  [${v.note}]` : ''}`);
 }
 for (const r of stationRows) {
-  const v = verdict(scopeOfPose(r.pose), { pct: { live: r.pct, bound: MAX_STATION, dir: 'max' } });
+  // Only a panel over its OWN station is gated. See coversOwnStation.
+  const own = coversOwnStation(r);
+  const v = own
+    ? verdict(scopeOfPose(r.pose), { pct: { live: r.pct, bound: MAX_STATION, dir: 'max' } })
+    : verdict('hub-other-station', { pct: { live: r.pct, bound: MAX_STATION, dir: 'max' } });
   score(v);
   console.log(`  ${tag(v)} ${r.viewport} ${r.pose} ${r.station} ${r.part}:`
-    + ` ${r.pct}% behind ${r.by}${v.note ? `  [${v.note}]` : ''}`);
+    + ` ${r.pct}% behind ${r.by}${own ? '' : '  [other station, an open modal may cover it]'}`
+    + `${v.note ? `  [${v.note}]` : ''}`);
 }
 // A subject that could not be staged or measured is not a defect with a number
 // on it; it is the instrument going quiet, which is the thing this file exists
