@@ -2947,14 +2947,25 @@ export class Menus implements UIRoot {
     // 1366x768, 7 at 1920x1080, 19 at 1440x900, 31 at 3840x2160. The worst of
     // them was DAMAGE TAKEN sliced through by the CLOSE bar at 1280x1024.
     const edges: Array<() => void> = [];
-    const column = (cls: string): { col: HTMLElement; port: HTMLElement } => {
-      const col = el('section', `cc-inv__col ${cls}`.trim());
+    // No modifier parameter. The middle column was built as
+    // `cc-inv__col cc-inv__col--wide` and NOTHING styled `--wide`: it appears in
+    // no rule in menus.css, base.css or hud.css, in no test and in no tool.
+    // Sweeping every class Menus.ts emits against every stylesheet found 21 with
+    // no rule of their own, and 20 of those are structural hooks that carry a
+    // second class which IS styled (`cc-modal__foot cc-cmp__foot`) or that a
+    // test reads by name (`.cc-inv__stats`). This one was the exception: a
+    // modifier whose name states a width that is actually declared two elements
+    // up, in `.cc-inv__cols`' `minmax(0, 1.3fr)` track. A class that names an
+    // intent nothing implements is worse than no class, because the next person
+    // to widen this column will edit it.
+    const column = (): { col: HTMLElement; port: HTMLElement } => {
+      const col = el('section', 'cc-inv__col');
       const made = Menus.scrollPort(col, 'cc-inv__port');
       edges.push(made.repaint);
       return { col, port: made.port };
     };
 
-    const a = column('');
+    const a = column();
     a.col.appendChild(el('h3', 'cc-h3', 'WEAPONS'));
     const weapons = el('div', 'cc-inv__weapons');
     a.col.appendChild(weapons);
@@ -2963,13 +2974,13 @@ export class Menus implements UIRoot {
     a.col.appendChild(stats);
     cols.appendChild(a.port);
 
-    const b = column('cc-inv__col--wide');
+    const b = column();
     b.col.appendChild(el('h3', 'cc-h3', 'SIGILS'));
     const sigils = el('div', 'cc-inv__sigils');
     b.col.appendChild(sigils);
     cols.appendChild(b.port);
 
-    const c = column('');
+    const c = column();
     c.col.appendChild(el('h3', 'cc-h3', 'SYNERGIES'));
     const syn = el('div', 'cc-inv__syn');
     c.col.appendChild(syn);

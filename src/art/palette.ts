@@ -209,17 +209,72 @@ export const HAZARD = {
  * "do not stand here", which is the inverse of the defect critic pass 14 came
  * to fix and sat two functions away from it.
  *
- * `UI.iron` and not a new hex, and not something warm. Warm is unavailable:
- * the player carries a 0xffb877 lamp and every armed hazard casts a point
- * light in the district's `hazard` hue, so warm ground is already the
- * baseline. Green is unavailable too — the chapel's own `hazard` is 0x8fd44a,
- * byte-identical to the `--good` token, and it lights the toxic pools. Iron is
- * the neutral read-out grey the HUD already uses for inert state, it is 0.60
- * relative luminance so it reads on all three floors, and it is not the
- * reserved wind-up TELEGRAPH blue, so a pulse in it cannot be mistaken for a
- * wind-up either.
+ * Warm is unavailable: the player carries a 0xffb877 lamp and every armed
+ * hazard casts a point light in the district's `hazard` hue, so warm ground is
+ * already the baseline. Green is unavailable too — the chapel's own `hazard`
+ * is 0x8fd44a, byte-identical to the `--good` token, and it lights the toxic
+ * pools. That much of the original argument stands.
+ *
+ * WHAT DID NOT STAND: `UI.iron`, and the sentence that justified it — "it is
+ * not the reserved wind-up TELEGRAPH blue, so a pulse in it cannot be mistaken
+ * for a wind-up either". Measured rather than asserted:
+ *
+ *   pair                          dHue   CIEDE2000   WCAG on relLum
+ *   0xc8ccd8 vs TELEGRAPH         12.1     16.51        1.245:1
+ *   0xc8ccd8 vs ELITE.armored      3.6      4.23        1.043:1
+ *
+ * Two things follow and they point in opposite directions. The CIEDE2000
+ * figure says the OLD pair was in fact distinguishable side by side — 16.5 is
+ * many times any just-noticeable difference, so "the same pale blue, twelve
+ * degrees apart" understates it, and the twelve degrees is hue arithmetic on a
+ * colour with a saturation of 0.074, which barely has a hue to compare. But
+ * 1.245:1 is the number that matters for a mark you are meant to read while
+ * looking somewhere else. Peripheral vision is close to colour-blind — that is
+ * the whole argument the TELEGRAPH constant is built on, three files over —
+ * and on the axis it keeps, the mark for "this will hurt you" and the mark for
+ * "nothing can hit you" were the same brightness to within a quarter of a stop.
+ *
+ * The second row is worse and nothing had noticed it. `SceneRenderer` draws
+ * the armour plate on an armored elite as an `fx_ring` quad tinted
+ * ELITE_COLOR.armored — the SAME TEXTURE as the safe decal and as the wind-up
+ * boundary — and 0xc8ccd8 sits 4.23 CIEDE2000 from it. The nearest neighbour
+ * of the safety colour in this game was never the wind-up blue; it was another
+ * ring, a quarter of the distance away.
+ *
+ * 0xe8faff is chosen on those two numbers and on nothing else:
+ *
+ *   0xe8faff vs TELEGRAPH         44.1     22.92        1.860:1
+ *   0xe8faff vs ELITE.armored     28.4     14.95        1.727:1
+ *
+ * — a 49% wider CIEDE2000 gap to the wind-up blue, 3.5x the gap to the armour
+ * ring, and 1.86:1 of luminance separation from the wind-up marker where there
+ * was 1.245:1. It is hue 193 at saturation 0.09 and value 1.0: a cold near
+ * white, cool because every warm cue in this game is already spoken for, and
+ * nearly achromatic because chroma is what peripheral vision throws away
+ * first. Its nearest reserved token by CIEDE2000 is `UI.flux` at 20.75, which
+ * shares its hue to within half a degree and is four decimal places away in
+ * saturation — and lives in the HUD behind glass, not on the floor.
+ *
+ * BRIGHTER AND NOT DARKER, and that is forced rather than chosen: two of the
+ * three call sites are `World.spawnRing`, which spawns an ADDITIVE particle.
+ * An additive mark can only add, so a dark safety colour on a floor that
+ * measures 0.024-0.045 relative luminance would have been a mark that draws
+ * nothing.
+ *
+ * It is now its OWN hex rather than an alias of `UI.iron`. The alias was a
+ * live hazard on its own terms: `FAMILY_COLOR.iron` is the same constant, so
+ * any future move of a HUD read-out grey would have silently repainted the
+ * one signal in the game that means "you cannot be hit right now".
+ *
+ * NOT FIXED HERE, and it is the larger half. The safe mark and the wind-up
+ * marker are still the same SHAPE drawn from the same texture in the same
+ * batch: `SceneRenderer.pushBoundary` pushes `fx_ring` into `this.ground` for
+ * a wind-up, and `drawDecals` pushes `fx_ring` into `this.ground` for the
+ * Hollow Sun's safe wedge. Colour is the only axis that separates them and it
+ * is the weakest one available. The fix is a distinct safe-mark texture, and
+ * it needs `World.spawnDecal`'s texture argument and the brains that call it.
  */
-export const SAFE_PULSE = 0xc8ccd8;
+export const SAFE_PULSE = 0xe8faff;
 
 export const UI = {
   hp: 0xd8433f,

@@ -215,6 +215,7 @@ describe('wind-up markers', () => {
     expect(sites.map((s) => `${s.shape}:${s.site}`).sort()).toEqual([
       'annulus:bosses.ts:BW_SWEEP_OUTER',
       'annulus:bosses.ts:FS_VENT_RING + FS_VENT_BLAST',
+      'cone:advanced.ts:guardReach(e)',
       'cone:bosses.ts:BW_SLAM_RADIUS',
       'disc:advanced.ts:saintRadius(e)',
       'disc:bosses.ts:HS_SPIRAL_MARK',
@@ -312,6 +313,137 @@ describe('wind-up markers', () => {
       expect(a.labels.length + (a.kinds?.length ?? 0), `${a.key} matches no damage`)
         .toBeGreaterThan(0);
     }
+  });
+
+  it('every wind-up in the game is classified, and a region attack declares one', () => {
+    // THE POPULATION CHECK, and the reason it exists is that everything above
+    // it counts DECLARATIONS.
+    //
+    // `the gate measures the markers the game actually declares` and `the
+    // damage instrument drives every wind-up the game declares` both start
+    // from `collectDeclarations()`. That makes them airtight about markers
+    // that exist and blind to attacks that never declared one — which is
+    // exactly how the Hollow Sun's Shadow Line, a 24-damage capsule, sat in
+    // the game for four rounds with the whole apparatus green: no declaration,
+    // no row, nothing to be missing from.
+    //
+    // Fixing that one attack did not close the class. Measured the moment this
+    // check was written: the game has SIXTEEN wind-up state entries and had
+    // EIGHT declarations, and one of the eight silent ones was the Brass
+    // Guard's overhead — `guardSwing` resolving `d <= reach + p.radius` and
+    // `|angleDelta| <= arc`, the same two lines as the Bell Warden's hammer,
+    // for 14 damage over a 0.8s wind-up with its own animation and its own
+    // audio cue. An undeclared wind-up is not unmarked: `drawTelegraph` falls
+    // back to `max(1.4, e.radius * 2.6)`, so a 0.52-radius Guard drew a
+    // 1.4-unit DISC over a sector reaching 2.64 units across 114.6 degrees.
+    // Measured by declaring that fallback and driving it through
+    // `tools/marker-truth.mjs`: 90 of 180 damaging points fell outside the
+    // mark, the worst by 1.15 units against a 0.34 allowance, and 132 of the
+    // 192 marked points were ground the swing never reaches. Half the kill
+    // zone unmarked and 69% of the mark unreachable, at once.
+    //
+    // So the population this asserts is WIND-UPS, not declarations. Every
+    // `setState('telegraph')` in the brains is attributed to the function that
+    // contains it and must appear below; and the rule with teeth is the third
+    // one: an attack that resolves damage against a REGION at a MOMENT must
+    // declare that region. A projectile attack may still declare — the Spitter
+    // and the Warden's ring burst both do, to say "something leaves from
+    // here" — so the implication runs one way only.
+    //
+    // This is a SOURCE scan and that is deliberate. `tools/marker-truth.mjs`
+    // is the runtime instrument and it is the better one, but it can only
+    // drive attacks somebody listed, and "which wind-ups exist" is a question
+    // about the source: nothing that runs can enumerate what never ran.
+    const { windups, declaring, regionDamage } = collectBrainSites();
+
+    /**
+     * Every wind-up, what its damage actually is, and where its declaration
+     * lives when it has one.
+     *
+     * `declaredIn` is a different function from the wind-up's own owner for
+     * all three bosses: they enter `telegraph` in `*BeginPattern` and declare
+     * from `*RunTelegraph`, on a 0.1s marker cadence.
+     *
+     *   region      damage resolves against a region at a moment — a disc, a
+     *               band, a sector, a capsule. MUST declare.
+     *   projectile  it releases something that then travels. No marker can
+     *               cover that, and `marker-truth` gates such rows on the
+     *               bounds of their avowed under-warning instead.
+     *   body        damage is `def.contactDamage`, resolved in `World.update`
+     *               against the enemy's own MOVING body — the Husk lunges at
+     *               11.5 u/s for 0.26s, the Splinterling 12 for 0.2, the
+     *               Charger 13 for up to 0.9. The hazard is the sprite, it is
+     *               swept rather than placed, and no warn* shape describes a
+     *               body in motion. The Charger already paints its lane by
+     *               hand (`drawWarnLine`, CHG_LINE_LENGTH = 7).
+     *   none        it has no attack at all.
+     */
+    const WINDUPS: Record<string, { damage: string; declaredIn: string | null }> = {
+      'advanced.ts:bomberBrain': { damage: 'projectile', declaredIn: null },
+      'advanced.ts:brassGuardBrain': { damage: 'region', declaredIn: 'brassGuardBrain' },
+      'advanced.ts:burrowSaintBrain': { damage: 'region', declaredIn: 'burrowSaintBrain' },
+      'advanced.ts:cantorBrain': { damage: 'none', declaredIn: null },
+      'advanced.ts:chainWispBrain': { damage: 'projectile', declaredIn: null },
+      'advanced.ts:longEyeBrain': { damage: 'projectile', declaredIn: null },
+      'advanced.ts:splinterBrain': { damage: 'projectile', declaredIn: null },
+      'bosses.ts:bwBeginPattern': { damage: 'region', declaredIn: 'bwRunTelegraph' },
+      'bosses.ts:fsBeginPattern': { damage: 'region', declaredIn: 'fsRunTelegraph' },
+      'bosses.ts:hsBeginPattern': { damage: 'region', declaredIn: 'hsRunTelegraph' },
+      'husk.ts:huskBrain': { damage: 'body', declaredIn: null },
+      'standard.ts:chargerBrain': { damage: 'body', declaredIn: null },
+      'standard.ts:skimmerBrain': { damage: 'projectile', declaredIn: null },
+      'standard.ts:spitterBrain': { damage: 'projectile', declaredIn: 'spitterBrain' },
+      'standard.ts:splinterlingBrain': { damage: 'body', declaredIn: null },
+      'standard.ts:turretBrain': { damage: 'projectile', declaredIn: null },
+    };
+
+    // 1. Both directions on the population itself, so a brain that gains a
+    //    wind-up cannot be silently absent and a row cannot outlive its brain.
+    expect(
+      [...new Set(windups.map((s) => `${s.file}:${s.owner}`))].sort(),
+      'the wind-ups in the source and the wind-ups classified here disagree',
+    ).toEqual(Object.keys(WINDUPS).sort());
+
+    // 2. Every declaration in the brains belongs to one of those wind-ups, so
+    //    a warn* call can never appear somewhere this table does not know of.
+    const declaredOwners = [...new Set(declaring.map((s) => s.owner))].sort();
+    const claimed = [...new Set(
+      Object.values(WINDUPS).map((v) => v.declaredIn).filter((v): v is string => v !== null),
+    )].sort();
+    expect(declaredOwners, 'a brain declares a marker from a function no wind-up owns')
+      .toEqual(claimed);
+
+    // 3. THE RULE. Region damage must be declared: the marker for it is not
+    //    optional, and the renderer's body-derived fallback is not a marker.
+    const undeclaredRegions = Object.entries(WINDUPS)
+      .filter(([, v]) => v.damage === 'region' && v.declaredIn === null)
+      .map(([k]) => k);
+    expect(
+      undeclaredRegions,
+      `these resolve damage against a region and declare nothing: ${undeclaredRegions.join(', ')}`,
+    ).toEqual([]);
+
+    // 4. And the other half of the same question: every function in the brains
+    //    that resolves damage against a region — `damagePlayer` for a hit test,
+    //    `explode` for a blast — is named here, so a NEW one cannot appear
+    //    without this list moving and somebody deciding which wind-up owns it.
+    //    That is the check that makes the `damage` column above auditable
+    //    rather than merely asserted, and it is the one that would have caught
+    //    `guardSwing`: it has been in this list's population the whole time.
+    //    `serviceThreads` is the entry that is not a wind-up at all — the
+    //    Chain Wisp's tether damages between two live projectiles,
+    //    continuously, with no telegraph state anywhere near it.
+    expect(
+      [...new Set(regionDamage.map((s) => `${s.file}:${s.owner}`))].sort(),
+      'a brain resolves region damage somewhere nothing has classified',
+    ).toEqual([
+      'advanced.ts:erupt',
+      'advanced.ts:guardSwing',
+      'advanced.ts:serviceThreads',
+      'bosses.ts:fsRunAttack',
+      'bosses.ts:fsTrackCore',
+      'bosses.ts:hitPlayer',
+    ]);
   });
 
   it('every boss is small enough that a body-derived fallback is conservative', () => {
@@ -482,6 +614,137 @@ describe('the marker geometry the declaration is drawn with', () => {
 });
 
 /**
+ * Blanks every comment in a source file, keeping every other character where
+ * it was.
+ *
+ * Not cosmetic. The scans below look for call sites by text, and these files
+ * document themselves by quoting their own code: `burrowSaintBrain` carries
+ * the line "`w.explode(e.x, e.y, saintRadius(e), ...)`, which is a disc" in a
+ * comment explaining what its eruption resolves. A raw text scan reads that as
+ * a seventh region-damage site owned by the brain rather than by `erupt`, and
+ * a population that counts prose is not a population.
+ *
+ * Comments become spaces rather than being deleted so every index still points
+ * at the same character, which is what lets a site be attributed to the
+ * function it sits in. Newlines are kept so line-anchored patterns still see
+ * line starts.
+ *
+ * Character by character, tracking quotes, because a comment marker inside a
+ * string is not a comment and a quote inside a comment does not open a string.
+ * Template literals are tracked too — this project has already been bitten by
+ * backticks and comments meeting each other.
+ */
+function blankComments(src: string): string {
+  const out = src.split('');
+  let i = 0;
+  const blank = (from: number, to: number): void => {
+    for (let k = from; k < to && k < out.length; k++) {
+      if (out[k] !== '\n') out[k] = ' ';
+    }
+  };
+  while (i < src.length) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (ch === '/' && next === '/') {
+      let end = src.indexOf('\n', i);
+      if (end < 0) end = src.length;
+      blank(i, end);
+      i = end;
+    } else if (ch === '/' && next === '*') {
+      let end = src.indexOf('*/', i + 2);
+      end = end < 0 ? src.length : end + 2;
+      blank(i, end);
+      i = end;
+    } else if (ch === '"' || ch === "'" || ch === '`') {
+      const quote = ch;
+      i++;
+      while (i < src.length) {
+        if (src[i] === '\\') { i += 2; continue; }
+        if (src[i] === quote) { i++; break; }
+        i++;
+      }
+    } else {
+      i++;
+    }
+  }
+  return out.join('');
+}
+
+/** One occurrence of something in a brain file, and the function it sits in. */
+interface BrainSite { file: string; owner: string; at: number }
+
+/**
+ * Wind-ups, declarations and region-damage sites in the brains, each
+ * attributed to the top-level function that contains it.
+ *
+ * Separate from `collectDeclarations` on purpose. That one answers "what
+ * markers exist", which is the question every other check here is built on and
+ * the question that cannot see an attack which declared nothing. This one
+ * answers "what WIND-UPS exist", which is the population those checks are
+ * really claiming to cover.
+ *
+ * Attribution is by nearest preceding top-level definition, which is exact
+ * here because every brain file is flat: `export const <x>Brain` and
+ * `function <x>(` both start at column 0 and nothing in these files nests a
+ * function declaration. Matched line-anchored and one line at a time — no
+ * multi-line pattern runs over this source, for the same reason the argument
+ * splitter in `collectDeclarations` counts brackets instead of splitting on
+ * commas.
+ */
+function collectBrainSites(): {
+  windups: BrainSite[]; declaring: BrainSite[]; regionDamage: BrainSite[];
+} {
+  const dir = new URL('../src/entities/brains/', import.meta.url);
+  const windups: BrainSite[] = [];
+  const declaring: BrainSite[] = [];
+  const regionDamage: BrainSite[] = [];
+
+  for (const file of ['standard.ts', 'advanced.ts', 'bosses.ts', 'husk.ts']) {
+    const src = blankComments(readFileSync(new URL(file, dir), 'utf8'));
+
+    const owners: Array<{ name: string; at: number }> = [];
+    for (const m of src.matchAll(/^export const ([A-Za-z0-9_]+Brain): EnemyBrain/gm)) {
+      owners.push({ name: m[1], at: m.index! });
+    }
+    for (const m of src.matchAll(/^function ([A-Za-z0-9_]+)\(/gm)) {
+      owners.push({ name: m[1], at: m.index! });
+    }
+    owners.sort((a, b) => a.at - b.at);
+    const ownerAt = (at: number): string => {
+      let name = '(file scope)';
+      for (const o of owners) {
+        if (o.at > at) break;
+        name = o.name;
+      }
+      return name;
+    };
+
+    const sitesOf = (needle: string, into: BrainSite[]): void => {
+      for (let at = src.indexOf(needle); at >= 0; at = src.indexOf(needle, at + 1)) {
+        into.push({ file, owner: ownerAt(at), at });
+      }
+    };
+
+    sitesOf("setState('telegraph')", windups);
+    // The five declaration forms, by the same name-boundary rule the argument
+    // scan uses so `w.warnEdge(` is not found inside `w.warnEdgeAt(`. Here the
+    // boundary does not matter — both are declarations and both belong to the
+    // function that made them — so one pattern covers all of them.
+    for (const m of src.matchAll(/\bw\.warn[A-Za-z]+\(/g)) {
+      declaring.push({ file, owner: ownerAt(m.index!), at: m.index! });
+    }
+    // Damage resolved against a region at a moment: a brain's own hit test
+    // (`damagePlayer`) or a blast (`explode`). Projectiles do not appear here,
+    // which is the point — they leave through `enemyShoot` / `spawnProjectile`
+    // and are damage that TRAVELS rather than damage that is placed.
+    for (const m of src.matchAll(/\bw\.(damagePlayer|explode)\(/g)) {
+      regionDamage.push({ file, owner: ownerAt(m.index!), at: m.index! });
+    }
+  }
+  return { windups, declaring, regionDamage };
+}
+
+/**
  * Every wind-up any brain can declare, read out of the source rather than
  * listed by hand.
  *
@@ -501,7 +764,9 @@ function collectDeclarations(): Array<{
   );
   const SAINT_MAX = 2.6;
   for (const file of ['standard.ts', 'advanced.ts', 'bosses.ts', 'husk.ts']) {
-    const src = readFileSync(new URL(file, dir), 'utf8');
+    // Comments blanked first, for the reason `blankComments` gives: these
+    // files quote their own call sites in prose, and `callsTo` matches text.
+    const src = blankComments(readFileSync(new URL(file, dir), 'utf8'));
     const consts = new Map<string, number>();
     for (const m of src.matchAll(/^const ([A-Z_0-9]+) = ([0-9.]+);/gm)) {
       consts.set(m[1], Number(m[2]));
@@ -525,6 +790,18 @@ function collectDeclarations(): Array<{
         const wide = consts.get('SAINT_TWIN_RADIUS') ?? SAINT_MAX;
         const base = consts.get('SAINT_RADIUS') ?? SAINT_MAX;
         return Math.max(wide, base);
+      }
+      // The Brass Guard's overhead, elite-dependent in the same way and for
+      // the same reason: both branches are constants in this file and the
+      // WIDER one is what the tables carry, so a change to either is caught
+      // rather than skipped. These two exist as named constants precisely so
+      // this scan can resolve them — the swing used to read
+      // `GUARD_REACH + (twin ? 0.5 : 0)` inline, which this would refuse.
+      if (e === 'guardReach(e)') {
+        return Math.max(consts.get('GUARD_TWIN_REACH')!, consts.get('GUARD_REACH')!);
+      }
+      if (e === 'guardArc(e)') {
+        return Math.max(consts.get('GUARD_TWIN_ARC')!, consts.get('GUARD_SWING_ARC')!);
       }
       throw new Error(`unrecognised warn* radius expression: ${e} in ${file}`);
     };

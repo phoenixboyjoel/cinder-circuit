@@ -12,8 +12,12 @@ import { validateTemplate, parseTemplate, doorInnerTile, doorSpawnPoint } from '
 import { generateRoute, auditRoute } from '../src/world/RouteGenerator.ts';
 import { planEncounter, auditEncounter } from '../src/game/Director.ts';
 import { TileMap } from '../src/world/Collision.ts';
-import { DISTRICT_ORDER } from '../src/game/types.ts';
+import { DISTRICT_ORDER, TILE } from '../src/game/types.ts';
 import { BOSSES } from '../src/content/bossData.ts';
+import { HUB_DECOR } from '../src/world/templates/special.ts';
+import { NPC_SIZE, NPC_DECOR_KINDS, NPC_STATION_KINDS } from '../src/art/sprites/npc.ts';
+import { WALL_HEIGHT, PILLAR_HEIGHT, COVER_HEIGHT } from '../src/render/WorldMesh.ts';
+import { CAMERA_PITCH_DEG } from '../src/render/CameraRig.ts';
 
 const QA_SEEDS = ['CINDER-TEST-01', 'CINDER-TEST-02', 'CINDER-BOSS-RUSH'];
 
@@ -124,6 +128,122 @@ describe('room templates', () => {
     expect(room.lightAnchors.length).toBeGreaterThanOrEqual(5);
     expect(room.doors.length).toBe(1);
     expect(room.spawnPoints.length).toBe(0);
+  });
+
+  /**
+   * The Last Lantern's furniture is authored in one file and the grid it stands
+   * on in another, and until this test existed nothing held them together.
+   * HUB_DECOR's own doc comment claimed this test already existed; it did not,
+   * and by the time anyone checked, four of the seven pieces of furniture in the
+   * room were being drawn somewhere the camera cannot see.
+   *
+   * Walkability is the assertion the comment promised. Visibility is the one it
+   * did not think of, and is the one that had actually broken: a decor point can
+   * sit on perfectly walkable floor and still be behind a solid, because the
+   * camera is orthographic at 54 degrees and a solid of height h paints
+   * h * cot(54) = 0.7265h units of the floor BEHIND its own footprint.
+   *
+   * THE SOUTH FACE MATTERS AND THE FIRST VERSION OF THIS TEST GOT IT WRONG.
+   *
+   * A solid's TOP face is one tile square, so it projects to a band exactly one
+   * unit deep, `[ty - 0.7265h, ty + 1 - 0.7265h]`. Its SOUTH face fills the rest
+   * of the way down to `ty + 1` — but only when it is drawn, and WorldMesh culls
+   * a face whose neighbour is at least as tall. Out of bounds counts as WALL, so
+   * the room's own south boundary has NO south face and stops occluding at
+   * 12.293 rather than at 13. Modelling the wall as opaque all the way down
+   * would have been conservative in the safe direction and wrong in its
+   * reasoning, which in this file is the expensive kind of wrong.
+   *
+   * WHAT THIS NUMBER IS AND IS NOT. It is the share of a billboard that no SOLID
+   * stands in front of, and it is an UPPER BOUND on what a player sees, because
+   * the frame's own bottom edge cuts earlier again once the camera clamps
+   * against the south wall. Measured against `node tools/room-identity.mjs`,
+   * which diffs the live frame: `stores` on (5.5, 12.5) scores 28.1% here and
+   * put 90 px on screen against 7731 for the same sprite on row 10. Both agree
+   * row 12 is unusable; only the tool knows by how much. A gate wants the cheap
+   * bound it can compute from the templates alone, and 0.7 is far enough above
+   * 0.28 that the gap between the two models never decides anything.
+   */
+  it('everything standing in the hub is on walkable floor and in frame', () => {
+    const t = templateById('hub_lantern');
+    expect(t).toBeTruthy();
+    const room = parseTemplate(t!, 'chapel', 1);
+    const COT = 1 / Math.tan((CAMERA_PITCH_DEG * Math.PI) / 180);
+    const tileAt = (tx: number, ty: number): number => (
+      tx < 0 || ty < 0 || tx >= room.width || ty >= room.height
+        ? TILE.WALL
+        : room.tiles[ty * room.width + tx]
+    );
+    const heightOf = (code: number): number => (
+      code === TILE.WALL ? WALL_HEIGHT
+        : code === TILE.PILLAR ? PILLAR_HEIGHT
+          : code === TILE.COVER ? COVER_HEIGHT : 0
+    );
+
+    /**
+     * The population is BOTH lists, and that is the point.
+     *
+     * HUB_DECOR is furniture and the five stations are the reason the room
+     * exists, and they are placed by two different mechanisms — an explicit
+     * list of world points, and the first five `L` characters of the grid in
+     * row-major order. Checking only the one that happened to be broken would
+     * be this project's trap 7 in the form it has now recurred five times: a
+     * measurement whose population silently excludes what it claims to cover.
+     * The station order comes from NPC_STATION_KINDS, which is documented as
+     * the order Game.ts assigns, rather than being restated here.
+     */
+    const standing: Array<{ what: string; kind: keyof typeof NPC_SIZE; x: number; y: number }> = [
+      ...HUB_DECOR.map((d) => ({ what: 'decor', kind: d.kind, x: d.x, y: d.y })),
+      ...room.lightAnchors.slice(0, NPC_STATION_KINDS.length).map((a, i) => ({
+        what: 'station', kind: NPC_STATION_KINDS[i], x: a.x, y: a.y,
+      })),
+    ];
+
+    for (const d of standing) {
+      if (d.what === 'decor') {
+        expect(NPC_DECOR_KINDS, `${d.kind} is a rasterised decor kind`).toContain(d.kind);
+      }
+      const under = tileAt(Math.floor(d.x), Math.floor(d.y));
+      expect(
+        heightOf(under),
+        `${d.what} ${d.kind} at (${d.x}, ${d.y}) stands inside a solid tile`,
+      ).toBe(0);
+
+      // A billboard's world size comes straight from its source rect at 32 px
+      // per unit; see NPC_SIZE. Its screen band, expressed in ground-equivalent
+      // y, runs from its feet at d.y up to its head at d.y - COT * height.
+      const w = NPC_SIZE[d.kind].w / 32;
+      const h = NPC_SIZE[d.kind].h / 32;
+      const head = d.y - COT * h;
+      let seen = 0;
+      let total = 0;
+      for (let sx = 0; sx < 32; sx++) {
+        const px = d.x - w / 2 + ((sx + 0.5) / 32) * w;
+        const tx = Math.floor(px);
+        for (let sy = 0; sy < 32; sy++) {
+          const gy = head + ((sy + 0.5) / 32) * (d.y - head);
+          total++;
+          let blocked = false;
+          // Only tiles at or south of the item's own row are nearer the camera
+          // and can occlude it.
+          for (let ty = Math.floor(d.y); ty < room.height && !blocked; ty++) {
+            const ht = heightOf(tileAt(tx, ty));
+            if (ht <= 0) continue;
+            // Top face: one tile square, so exactly one unit deep on screen.
+            // South face: only drawn when the neighbour south of it is shorter.
+            const southFace = heightOf(tileAt(tx, ty + 1)) < ht;
+            const near = southFace ? ty + 1 : ty + 1 - COT * ht;
+            if (gy >= ty - COT * ht && gy <= near) blocked = true;
+          }
+          if (!blocked) seen++;
+        }
+      }
+      const visible = seen / total;
+      expect(
+        visible,
+        `${d.what} ${d.kind} at (${d.x}, ${d.y}) is ${(100 * visible).toFixed(1)}% clear of solids`,
+      ).toBeGreaterThan(0.7);
+    }
   });
 });
 

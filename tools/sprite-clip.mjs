@@ -983,6 +983,34 @@ const summary = [...byPlacement.values()].map((a) => ({
 }));
 console.table(summary);
 
+// The summary above reports a MINIMUM and does not say whose it is, which is
+// the one thing a reader needs in order to act on it: three critic passes have
+// quoted "the worst whole-enemy separation in the game is 1.07:1" without
+// anything in this project naming the enemy, the room or the ground value that
+// produced it. `mark1`/`markE` are per row and the row knows all three, so the
+// aggregation was throwing the answer away rather than the tool not having it.
+console.log('');
+console.log('the eight WORST whole-enemy separations - sprite plus its four dark offset');
+console.log('copies, against the ground annulus around it. This is the number the summary');
+console.log('reduces to silhouette1/silhouetteE, with the enemy that owns it named:');
+console.table(
+  rows.filter((r) => r.fullPx >= 40)
+    .sort((a, b) => a.markE - b.markE)
+    .slice(0, 8)
+    .map((r) => ({
+      district: r.district,
+      room: r.room,
+      placement: r.placement,
+      enemy: r.enemy,
+      fullPx: r.fullPx,
+      mark1: r.mark1,
+      markE: r.markE,
+      sign: r.markSignE,
+      ground: r.ground,
+      distToLight: r.distToLight,
+    })),
+);
+
 console.log('');
 console.log('peakLight    brightest channel accumulateLights() returns for any enemy here,');
 console.log('             BEFORE the 1.65 clamp, at the district exposure.');

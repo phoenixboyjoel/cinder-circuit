@@ -45,7 +45,7 @@
  *   labels: string[], kinds?: string[],
  *   grid: { kind: 'polar', rMax: number, dr: number, angles: number }
  *       | { kind: 'axial', sMin: number, sMax: number, ds: number, uMax: number, du: number },
- *   settle?: number,
+ *   settle?: number, refDist?: number, wedgeBand?: [number, number], farField?: number,
  *   maxReach?: number, maxHalfArcDeg?: number,
  *   note: string,
  * }} Attack
@@ -117,6 +117,34 @@ export const ATTACKS = [
     labels: ['an explosion'],
     grid: { kind: 'polar', rMax: 4.2, dr: 0.15, angles: 48 },
     note: 'Burrow Saint eruption, saintRadius(e)',
+  },
+  {
+    key: 'guard-swing',
+    district: 'foundry',
+    owner: 'brass_guard',
+    drive: 'guard',
+    pattern: 0,
+    truth: 'contact',
+    declares: { shape: 'cone', r: 2.8, arc: 1.35 },
+    labels: ['Brass Guard'],
+    grid: { kind: 'polar', rMax: 4.0, dr: 0.15, angles: 48 },
+    // Far enough out that the Guard walks the last stretch itself. Its plate
+    // turns on its own clock at GUARD_TURN_RATE and `Enemy.spawn` faces it at
+    // PI/2, so a Guard dropped inside GUARD_ENGAGE commits on frame one while
+    // still 90 degrees off the player and the row would be measuring the TURN
+    // rather than the marker. 4.0 units at its 1.5 u/s gives it 1.1s of
+    // approach against the 1.12s the turn takes, which is the state a Guard is
+    // actually in when it engages: it has been walking at you the whole time.
+    refDist: 4.0,
+    // The default farField of 3 is OUTSIDE this attack — it reaches 2.64 —
+    // so `halfArc` came back 0 from an empty population, which is a column
+    // reading like a measurement when it measured nothing. The exclusion
+    // exists because a PROJECTILE has a body and a fan is wide at the muzzle
+    // for reasons that say nothing about its spread; a cone hit test is
+    // angular at every radius and has nothing to exclude, so this sits at the
+    // first standable ring instead.
+    farField: 0.9,
+    note: 'Brass Guard overhead, guardReach/guardArc in brains/advanced.ts',
   },
   {
     key: 'spitter-fan',

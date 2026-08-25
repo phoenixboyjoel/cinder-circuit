@@ -99,6 +99,79 @@
   filter: var(--crisp);
 }
 
+/* --- one drawn leader, and NO `dotted` border anywhere in the menu layer -- */
+
+/* THE LAST TWO `dotted` BORDERS, AND WHY THEY ARE A RENDERING FAULT AND NOT A
+ * STYLE CHOICE.
+ * ---------------------------------------------------------------------------
+ * A previous round found full-plate-width rules of rgb(161,145,123) painted
+ * across the CONTROLS binding rows at 3840x2160, tagged the colour to
+ * `--edge-hi` composited over the plate body — THE PLATE'S OWN TOP BORDER,
+ * repainted inside itself at whole multiples of 542px below that border — and
+ * removed `dotted` from `.cc-ref__row`. THAT SCREEN IS CLEAN. Measured on the
+ * current build at 3840x2160 with `tools/_p15b_bands.mjs`, which scans each
+ * scroll port for contiguous runs of a colour the DOM declares no edge for:
+ * across two trials neither CONTROLS port carries a single scanline of it, and
+ * the declared-edge census covers 0.0% of both ports — nothing inside a port
+ * declares this colour at all, so the whole 1380 scanlines of each was open.
+ *
+ * THE ARTEFACT DID NOT GO AWAY. It moved to the LOADOUT, which still had two
+ * `dotted` borders in it — `.cc-sig` here and `.cc-kv` in base.css — and it
+ * lands on the same three y values: 638, 1180 and 1722, i.e. 542, 1084 and 1626
+ * below a plate top at y=96. Three trials of the shipped build, same instrument
+ * and the same 0.0% census, gave 1, 1 and 4 rogue rules across the LOADOUT's
+ * three ports. One of them was drawn straight through DAMAGE TAKEN and its
+ * value in the THIS RUN table, which is the critic's defect exactly: a solid
+ * tan rule across the middle of a row. With both borders replaced by the leader
+ * below, three trials give 0, 0 and 0. A/B by `git stash` on this file alone,
+ * with a rebuild each way, so the two arms differ by nothing else.
+ *
+ * Two things about it are worth writing down because they cost a lot to learn:
+ *
+ *   - IT IS NOT DETERMINISTIC. Six readings of one unchanged build gave
+ *     4, 1, 4, 4, 4, 1. Any A/B that runs each arm once is measuring noise.
+ *   - IT CANNOT BE A/B'd BY INJECTING CSS. Adding any <style> element at runtime
+ *     re-rasters the layer and the fresh raster is clean, so every injected arm
+ *     reads zero whatever it contains — including `clip-path: none`, which
+ *     changes nothing about a border and scored 0/6 with both `dotted`
+ *     declarations still in place. The confound is the injection.
+ *
+ * So the two remaining `dotted` borders are replaced by the leader
+ * `.cc-sum__grid` had already worked out for itself: a repeating-linear-gradient
+ * with HARD stops, one texel on and one texel off, clipped two texels short of
+ * the box's right edge. It is a better rule on its own terms — a `dotted`
+ * border is drawn as ROUND dots whose diameter is the border width, so at --px
+ * 6 the menu layer's only circles were six-pixel discs on a six-pixel pitch,
+ * which is not a shape this game's grid can express, and the dots' size,
+ * spacing and phase were the browser's rather than the texel's. And it is one
+ * of the three background forms `pixel-grid` measures at zero horizontal colour
+ * changes; the gradient's stops are hard, so Skia has nothing to dither.
+ *
+ * ONE alpha for what were three. The borders it replaces were 0.14 on `.cc-sig`
+ * and 0.16 on `.cc-kv`, and the drawn leader `.cc-sum__grid` already used was
+ * 0.30 — which is not a third value, because the leader is one texel on and one
+ * texel off. 0.30 at a 50% duty cycle averages 0.15 of ink per texel of rule,
+ * between the two solid alphas it replaces and within a hundredth of both. The
+ * rule got its rhythm fixed without getting heavier.
+ *
+ * `:where(.cc-menus)` so this contributes NO specificity over base.css's bare
+ * `.cc-kv` and wins on source order alone — menus.css is imported after
+ * base.css in main.ts. `.cc-kv` exists nowhere but the menu layer (hud.css and
+ * HUD.ts contain no reference to it), so the scope costs nothing and states
+ * where the rule applies. Note base.css:985 still DECLARES the dotted border it
+ * overrides; nothing paints it, but it is dead and belongs deleted at source —
+ * NEEDS OWNER. */
+:where(.cc-menus) .cc-kv,
+:where(.cc-menus) .cc-sig {
+  border-bottom: 0;
+  background-image: repeating-linear-gradient(90deg,
+    rgba(196, 176, 138, 0.30) 0 var(--px),
+    rgba(0, 0, 0, 0) var(--px) calc(var(--px) * 2));
+  background-repeat: no-repeat;
+  background-position: left bottom;
+  background-size: calc(100% - var(--px) * 2) var(--line);
+}
+
 /* --- the title's language, carried into the plate ------------------------ */
 
 /* Chamfered corners, from the logotype's letterforms.
@@ -757,8 +830,34 @@
    window. Not clipped, not scrollable — printed over the scrim and off the
    screen. Every other plate on the ladder was already a flex column or a grid;
    this one was the exception, and it had 73 text leaves to lose. */
+/* --modal-xl, and the rung is arithmetic rather than taste.
+ *
+ * On --modal-lg each reference list measured EXACTLY 224 texels at 1366x768,
+ * 1920x1080, 2560x1440 and 3840x2160 — the texel ladder holding, which is worth
+ * saying because the number that follows is not a resolution problem. The list
+ * is the scroller, so it spends 9 of those texels on the gutter the position
+ * bar stands in, leaving 215 texels of content. The longest row in either sheet
+ * is `Alt-fire (spends Flux)` against `Left Trigger`: 22 characters at 7 texels,
+ * one --label-gap of 6, then 12 more characters, which is 222. Seven texels
+ * over — one character — at every one of the four resolutions, so the gamepad
+ * sheet's alt-fire row wrapped its action onto a second line while its binding
+ * stayed on the first baseline, everywhere, and the two lists have carried a
+ * broken pair since they were written.
+ *
+ * At --modal-xl the plate is 594 texels: 2 of border, 20 of padding and a
+ * --space-5 gutter leave 281 a column and 272 of content, which clears 222 with
+ * 50 texels to spare — enough that a longer binding name cannot reopen this.
+ * It also joins the rung LOADOUT and the two offer screens already sit on, so
+ * the widest thing in the product is no longer three different widths.
+ *
+ * Measured after: `tools/_p15b_menu.mjs` reports zero runs over their reserved
+ * line count on this screen at 1280x720, 1366x768, 1920x1080 and 3840x2160,
+ * where every one of the four had this row at two lines before. `_uifit.mjs`
+ * reads the plate at 594 texels wide at all TWELVE of its viewports and 0
+ * silently cut leaves across 12 viewports x 9 screens, so the wider rung costs
+ * this screen nothing at the small end. */
 .cc-controls__plate {
-  width: var(--modal-lg);
+  width: var(--modal-xl);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -1585,16 +1684,40 @@
  * name on a 350px card, because the row's min-height had to make the plate a
  * stage and the icon was not big enough to stand on it.
  *
- * 96px is stated, not derived: it is a multiple of 6 (a whole number of texels
- * at both integer upscales) and it clears the 72px sprite with one --space-2 of
+ * 96px is stated, not derived: it clears the 72px sprite with one --space-2 of
  * air at 1920x1080. Stating it means the three icons in an offer row are on one
  * line whatever sprites they are, which is the same reason `.cc-card__blurb`
- * reserves three lines and `.cc-card__detail` reserves two. */
+ * reserves three lines and `.cc-card__detail` reserves two.
+ *
+ * ROUNDED UP TO A TEXEL, because the sentence that used to be here — "it is a
+ * multiple of 6, a whole number of texels at BOTH INTEGER UPSCALES" — was true
+ * when the --px ladder had two rungs and is false now that it has nine. 96 is
+ * not a whole number of texels at --px 5, 7 or 9, i.e. at 3200x1800, 4480x2520
+ * and 5760x3240, all of which the ladder in base.css names. Measured at
+ * 3200x1800 before this: the icon box was 19.200 texels, the sprite inside it
+ * 14.400, and `.cc-card__name` started 40.200 texels below the card's top —
+ * against a clean 67.000 / 53.000 / 45.000 / 37.000 at --px 2, 3, 4 and 6. Two
+ * tenths of a texel, inherited by the name, the flavour, the effect plate and
+ * the cost footer, on every card in the row.
+ *
+ * `round(up, ...)` and not a texel multiple, and that is the whole subtlety:
+ * the sprite this box exists to hold is `.cc-icon--card`, a FIXED 72px in
+ * base.css that does not track --px at all, so a height of
+ * `calc(var(--px) * 16)` would be 32px at --px 2 and would clip it. Rounding UP
+ * from a floor of 96 is the only form that lands on a texel at every rung
+ * without ever going under the sprite: 96 at --px 1-4, 6 and 8, 100 at 5, 98 at
+ * 7, 99 at 9. The sprite's own fixed size is still wrong — a 3x bitmap in a
+ * layer whose scale runs 1x to 9x — and it is NEEDS OWNER, in base.css:1108.
+ *
+ * Nothing in `npm run gates` could have caught this: `pixel-grid` samples
+ * 1366x768 and 1920x1080 only, where 96 is already whole, and it measures
+ * HORIZONTAL runs, so a fractional height is outside its population twice
+ * over. */
 .cc-card__icon {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 96px;
+  height: round(up, 96px, var(--px));
   flex: none;
   color: var(--fam);
 }
@@ -2102,6 +2225,44 @@
   flex: 0 0 auto;
 }
 
+/* THE EMPTY SIGILS COLUMN TAKES THE COLUMN, WHICH IS WHAT `.cc-void` SAYS IT
+   DOES AND WAS NOT DOING.
+   ------------------------------------------------------------------------
+   `.cc-void`'s own comment at the top of this file states the case for it over
+   a one-line `.cc-empty`: "the column is a plate's worth of area and a state
+   has to occupy what it is the state of". Measured with `tools/_p15b_menu.mjs`
+   on a fresh run, the block occupied 237px of a 738px column at 1920x1080 and
+   474px of 1476px at 3840x2160 — and the ink in that column, block included,
+   reached 41.9% of its height at BOTH resolutions. The other two columns
+   measure 100% and 98.4%. So the declaration was right and the layout was not:
+   58.1% of the widest column on the screen was still bare plate, which is the
+   defect the block was added to close. After: 636px of 738 at 1920x1080, 1272
+   of 1476 at 3840x2160 and 472 of 540 at 1366x768, with the column's ink at
+   95.9%, 95.9% and 96.3% — the remainder is the SIGILS heading and its gutter,
+   which is not the block's to fill.
+
+   It is `flex: 0 0 auto` above because a list of sigil groups must not stretch.
+   `:has(> .cc-void)` is the empty case and only the empty case, so the populated
+   column keeps exactly the behaviour it has now.
+
+   Centred rather than top-aligned. Top-aligned put two lines of type against
+   the heading with 650px of sunk plate under them at 1080p, which reads as a
+   panel that failed to finish drawing — the same reading the bare column gave,
+   one plate later. Centred, the box is the object and the notice is its label.
+
+   Nothing here can move `pixel-grid`: `--plate-sunk` is a solid translucent
+   fill and `--edge-opaque` is pre-composited, so neither is dithered, and the
+   tool samples TEXT LEAVES, whose boxes are the same two lines at the same
+   width wherever in the column they sit. */
+.cc-inv__sigils:has(> .cc-void) {
+  flex: 1 1 auto;
+}
+
+.cc-inv__sigils > .cc-void {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+
 .cc-wep {
   padding: var(--space-2);
   background: var(--plate-sunk);
@@ -2135,9 +2296,14 @@
   margin-bottom: var(--space-1);
 }
 
+/* No border. The rule under a sigil row is the drawn leader at the top of this
+   file — see the `dotted` block there for the 3840x2160 raster fault that was
+   the reason, and for why a `dotted` border at --px 6 is six-pixel CIRCLES on a
+   six-pixel pitch in a layer that has no other round shape in it. This rule
+   sits after that one at the same specificity, so leaving a border-bottom here
+   would simply put it back. */
 .cc-sig {
   padding: var(--space-1) 0;
-  border-bottom: var(--line) dotted rgba(196, 176, 138, 0.14);
 }
 
 /* Name, rarity and stack count are three text runs on one line, so the gutter
@@ -2640,18 +2806,18 @@
    1366x768 they were a different rhythm from the ones at 1920x1080.
  *
  * One texel on, one texel off, starting at the element's own left edge and
-   ending two texels short of its right. Scoped in :where() so it adds no
-   specificity over base.css's `.cc-kv` and can still be overridden the same
-   way that rule can. */
-:where(.cc-sum__grid) .cc-kv {
-  border-bottom: 0;
-  background-image: repeating-linear-gradient(90deg,
-    rgba(196, 176, 138, 0.30) 0 var(--px),
-    rgba(0, 0, 0, 0) var(--px) calc(var(--px) * 2));
-  background-repeat: no-repeat;
-  background-position: left bottom;
-  background-size: calc(100% - var(--px) * 2) var(--line);
-}
+   ending two texels short of its right.
+ *
+ * The rule that did this used to live HERE, and only here — this table was the
+ * one place in the product whose leader was drawn rather than borrowed from a
+ * `dotted` border. It has moved to the top of this file and now covers every
+ * `.cc-kv` and every `.cc-sig` in the menu layer, because at 3840x2160 the two
+ * `dotted` borders it did NOT cover were making the plate repaint its own top
+ * border across a column at a 542px pitch. The reasoning above was right about
+ * the gutter and the rhythm and did not know it was also the fix for a raster
+ * fault. Nothing is declared here any more; the shared rule is identical, and
+ * a copy of it at the same specificity later in the file would only be a second
+ * place to forget. */
 
 /* Two of the eight values in this table are proper nouns and arrive in title
    case — FAVOURITE WEAPON is WEAPONS[id].name and DISTRICT is DISTRICTS[id].name

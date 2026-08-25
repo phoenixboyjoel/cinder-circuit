@@ -60,6 +60,21 @@ export const MARKERS = {
       from: 'Burrow Saint eruption, SAINT_TWIN_RADIUS',
     },
     {
+      // The second attack in two rounds found by asking what a wind-up
+      // DECLARES rather than what it draws — after the Shadow Line, and by
+      // the check that generalised it: `tests/telegraph.test.ts` now asserts
+      // the population of WIND-UPS, not of declarations. The Brass
+      // Guard's overhead is a cone hit test - `d <= reach + p.radius` and
+      // `|angleDelta| <= arc`, the same two lines as the Bell Warden's hammer
+      // - and it declared nothing for the whole life of the project, so
+      // `drawTelegraph` fell back to `max(1.4, radius * 2.6)` and drew a
+      // 1.4-unit DISC over a 2.64-unit, 114.6-degree sector. `r` and `arc`
+      // are the TWINSHOT numbers, the wider of the two branches, the same
+      // convention `SAINT_TWIN_RADIUS` sets on the row above.
+      r: 2.8, arc: 1.35, shape: 'cone', on: 'brass_guard',
+      from: 'Brass Guard overhead, GUARD_TWIN_REACH + GUARD_TWIN_ARC',
+    },
+    {
       // 4.5..8.5, not an edge at 6.5. The vents stand ON 6.5 and each blasts
       // FS_VENT_BLAST = 2.0, so the band is what kills. This row said `edge`
       // at 6.5 for one round AFTER the brain was changed to declare the band,
@@ -73,6 +88,14 @@ export const MARKERS = {
   ],
   ossuary: [
     { r: 0.75, shape: 'edge', on: 'spitter', from: 'Spitter shot, SPIT_MARK in brains/standard.ts' },
+    {
+      // Measured in BOTH of the Guard's districts, because `enemyData` says it
+      // spawns in the foundry and the ossuary and a marker that only clears
+      // its floor in one of them is a marker that is unreadable in half the
+      // fights it appears in. The Spitter row above sets the same precedent.
+      r: 2.8, arc: 1.35, shape: 'cone', on: 'brass_guard',
+      from: 'Brass Guard overhead, GUARD_TWIN_REACH + GUARD_TWIN_ARC',
+    },
     { r: 3.2, shape: 'disc', from: 'Hollow Sun radial spiral, HS_SPIRAL_MARK' },
     {
       // The fifth shape, and for four rounds it was in the game with nothing

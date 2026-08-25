@@ -1,5 +1,5 @@
 /**
- * Can you find YOURSELF while 250 bullets are on the screen?
+ * Can you find YOURSELF in a wall of hostile fire?
  *
  * Critic pass 15, defect 2: "the player has no priority treatment in dense
  * fire — in the stress frame ~250 projectiles form a torus and the player is
@@ -8,7 +8,7 @@
  * because one of them is about DRAW ORDER and the other is about CONTRAST,
  * and the fix for one is not the fix for the other.
  *
- *   occludedPct  how many of the player's own pixels a dense hostile
+ *   lostPct      how many of the player's own pixels a dense hostile
  *                population takes away from him. This is the draw-order
  *                question. The player is on `playerLayer` at renderOrder 24
  *                and hostile bullets are on `bullets` at 22, so the expected
@@ -38,7 +38,7 @@
  * critic was looking at.
  *
  * WHAT THE POPULATION COVERS, said explicitly because this project has been
- * bitten four times by a measurement that quietly excluded the thing it
+ * bitten five times by a measurement that quietly excluded the thing it
  * claimed to describe: the player mask is a DIFF of the whole frame against
  * the same frame with `hidePlayer` set, so it contains every pixel the player
  * puts on screen — his sprite, his eight outline copies, his held weapon and
@@ -59,11 +59,43 @@ assertBuildIsFresh();
 const SERVED_BUILD = await assertServedBuild(URL_BASE);
 console.log(`measuring ${SERVED_BUILD} at ${URL_BASE}`);
 
-/** Bullets in the controlled torus. The shipped stress capture uses 260. */
-const BULLETS = 250;
-/** Inner and outer radius of the torus, in world units. */
-const R0 = 1.35;
-const R1 = 2.95;
+/**
+ * TWO populations, and the second one is why this file changed.
+ *
+ * `stress` is the critic's frame: 250 bullets in a 1.35..2.95 annulus. 143 of
+ * them fall inside `PRIORITY_RADIUS`, so the priority pool is pinned at
+ * strength 1.0 for the whole measurement — and the renderer's ramp could not
+ * reach strength 1.0 anywhere in the game. Measured at the radius the renderer
+ * counts on (`tools/_p16_dense.mjs`, 22s per room, one sample per animation
+ * frame), the shipped ramp topped out at 0.38 / 0.88 / 0.50 in the three boss
+ * fights and 0 in all three combat rooms. So this tool reported the treatment
+ * working, at a strength the treatment never took, and moving any of the three
+ * ramp constants would not have moved a single number it printed.
+ *
+ * That is the fifth time this project has shipped a measurement whose
+ * population silently excluded what it claimed to cover, and it is the one the
+ * rubric warns about by name. The fix is not to delete the stress row — the
+ * critic was looking at that frame and the draw-order question is only
+ * interesting when 250 things are in front of you — it is to add a row the
+ * game can actually produce and gate on THAT.
+ *
+ * `play` is the chapel boss fight's own p99, at both radii it was measured at:
+ * seven hostile bullets inside 2.4 units and twenty inside 4.5. Nothing here is
+ * chosen for effect; both figures come off the density table and the chapel is
+ * used because it is the first boss and the district the critic frame came
+ * from. If the ramp stops opening on that population, this tool now says so.
+ */
+const POPULATIONS = [
+  { name: 'stress', districts: ['ossuary', 'chapel', 'foundry'], shells: [{ n: 250, r0: 1.35, r1: 2.95 }] },
+  // One district, and the cost is the reason: each row is six 1920x1080
+  // SwiftShader captures, this file already runs 10-15 minutes, and it is one
+  // of sixteen instruments in `npm run gates`. The chapel is the district the
+  // population was measured in and the defect this row exists to catch shows
+  // there anyway - the chapel margin under the ramp that shipped was 1.02
+  // against a threshold of 1.20. The ossuary and foundry play rows were
+  // measured too, once, and both are in the table above the gate.
+  { name: 'play', districts: ['chapel'], shells: [{ n: 7, r0: 0.9, r1: 2.35 }, { n: 13, r0: 2.45, r1: 4.5 }] },
+];
 /** Radius, in screen pixels, of the neighbourhood `share15` is taken over. */
 const SEARCH_PX = 260;
 /** A pixel "competes" for the eye at this much local contrast. */
@@ -138,7 +170,7 @@ await page.waitForFunction(() => window.__cinder?.debugApi?.ready?.() === true, 
 await page.mouse.click(960, 540);
 await page.waitForTimeout(400);
 
-async function measure(district, where) {
+async function measure(district, where, shells) {
   await page.evaluate(() => window.__cinder.debugApi.startRun('CINDER-TEST-01'));
   await page.waitForTimeout(800);
   await page.evaluate(([d, w]) => {
@@ -149,7 +181,7 @@ async function measure(district, where) {
   }, [district, where]);
   await page.waitForTimeout(1500);
 
-  return page.evaluate(([n, r0, r1]) => {
+  return page.evaluate(([shellSpec]) => {
     const g = window.__cinder;
     const grp = g.scene.roomMeshes?.group;
     if (!grp) return null;
@@ -181,20 +213,25 @@ async function measure(district, where) {
 
     const spawnTorus = () => {
       g.world.projectiles.clear();
-      // Deterministic, seedless placement: a golden-angle spiral over the
+      // Deterministic, seedless placement: a golden-angle spiral over each
       // annulus gives an even areal density without an RNG, so two runs of
-      // this tool place the same 250 bullets in the same places.
+      // this tool place the same bullets in the same places. The angle runs
+      // across the shells rather than restarting, so a two-shell population
+      // does not stack its inner and outer rings on the same spokes.
       const GA = Math.PI * (3 - Math.sqrt(5));
-      for (let i = 0; i < n; i++) {
-        const u = (i + 0.5) / n;
-        const rad = Math.sqrt(r0 * r0 + u * (r1 * r1 - r0 * r0));
-        const a = i * GA;
-        g.world.spawnProjectile({
-          x: p.x + Math.cos(a) * rad, y: p.y + Math.sin(a) * rad,
-          angle: a, speed: 0, damage: 4,
-          faction: 'enemy', kind: 'bullet', visual: 'bullet',
-          radius: 0.13, life: 30, color: 0xff4d4d, trail: 0,
-        });
+      let k = 0;
+      for (const s of shellSpec) {
+        for (let i = 0; i < s.n; i++) {
+          const u = (i + 0.5) / s.n;
+          const rad = Math.sqrt(s.r0 * s.r0 + u * (s.r1 * s.r1 - s.r0 * s.r0));
+          const a = k++ * GA;
+          g.world.spawnProjectile({
+            x: p.x + Math.cos(a) * rad, y: p.y + Math.sin(a) * rad,
+            angle: a, speed: 0, damage: 4,
+            faction: 'enemy', kind: 'bullet', visual: 'bullet',
+            radius: 0.13, life: 30, color: 0xff4d4d, trail: 0,
+          });
+        }
       }
     };
 
@@ -249,12 +286,16 @@ async function measure(district, where) {
       // Everything in the dense frame, so `share15` can be taken over it.
       dense: Array.from(C),
     };
-  }, [BULLETS, R0, R1]);
+  }, [shells]);
 }
 
 const rows = [];
-for (const [district, where] of [['ossuary', 'boss'], ['chapel', 'boss'], ['foundry', 'boss']]) {
-  const m = await measure(district, where);
+const pairs = [];
+for (const pop of POPULATIONS) {
+  for (const district of pop.districts) pairs.push([pop, district, 'boss']);
+}
+for (const [pop, district, where] of pairs) {
+  const m = await measure(district, where, pop.shells);
   if (!m) { console.log(`  FAIL: ${district}/${where} produced no frame`); continue; }
   const { W, H } = m;
 
@@ -317,6 +358,7 @@ for (const [district, where] of [['ossuary', 'boss'], ['chapel', 'boss'], ['foun
 
   const sorted = (a) => a.slice().sort((x, y) => x - y);
   rows.push({
+    population: pop.name,
     district,
     room: m.room,
     cleanPx: m.clean.length,
@@ -335,8 +377,13 @@ for (const [district, where] of [['ossuary', 'boss'], ['chapel', 'boss'], ['foun
 
 console.table(rows);
 console.log('');
-console.log(`population: ${BULLETS} hostile bullets at rest in a ${R0}..${R1} unit annulus`);
-console.log(`about the player, golden-angle placed, radius 0.13, HOSTILE.body.`);
+for (const pop of POPULATIONS) {
+  const total = pop.shells.reduce((a, s) => a + s.n, 0);
+  const where = pop.shells.map((s) => `${s.n} in ${s.r0}..${s.r1}`).join(' + ');
+  console.log(`population ${pop.name}: ${total} hostile bullets at rest, ${where} units,`
+    + ` measured in ${pop.districts.join(', ')}`);
+}
+console.log('about the player, golden-angle placed, radius 0.13, HOSTILE.body.');
 console.log('');
 console.log('cleanPx     pixels the player owns with the arena empty.');
 console.log('densePx     the same with the torus up. The two differ ONLY by what');
@@ -356,10 +403,78 @@ console.log('            background field under him, WCAG on Rec.709 relative');
 console.log('            luminance. Same field construction and same convention as');
 console.log('            decor-salience.mjs, so the numbers are comparable to the');
 console.log('            projectile and decoration figures that tool prints.');
-console.log('projMean    the same for the 250 bullets in the same frame.');
+console.log('projMean    the same for the hostile bullets in the same frame.');
 console.log(`share15     of every pixel within ${SEARCH_PX}px of the player reading`);
 console.log(`            ${COMPETE}:1 or better over its own ground, the share that is HIM.`);
 console.log('            This is the search problem stated as a number: it is what');
 console.log('            the eye is offered when it looks where he is.');
 
 await browser.close();
+
+// ---------------------------------------------------------------- the gates
+//
+// Two, and they are deliberately different questions asked of different rows.
+//
+// lostPct is asked of the STRESS row, because draw order is only interesting
+// when there is a wall of things that could be drawn over him.
+//
+// playerMean vs projMean is asked of the PLAY row, and it is the whole reason
+// this file grew a second population. It is deliberately NOT `treatmentPx > 0`,
+// which is the obvious check and is nearly blind: `treatmentPx` counts pixels
+// that DIFFER from the same frame without the player, and a pool at a fifth of
+// its opacity still differs, so that test passes at any strength above zero.
+// It was written first and measured against the ramp it was meant to catch —
+// knee 4 / full 12, which tops out at strength 0.375 on this population —
+// and it PASSED, reporting 20853 pool pixels against the shipped ramp's 20853.
+// A gate that passes on the defect it names is worse than no gate, so it is
+// this pair instead. Both rows below are measured and not modelled: the ramp
+// constants were reverted, the bundle rebuilt, and this file re-run.
+//
+//                                     ossuary  chapel  foundry
+//   knee 4 / full 12  playerMean         1.72    1.69     1.87
+//   (strength 0.375)  projMean           1.79    1.66     1.82
+//                     margin             0.96    1.02     1.03
+//   knee 3 / full 7   playerMean         2.51    2.51     2.48
+//   (strength 1.000)  projMean           1.82    1.69     1.84
+//                     margin             1.38    1.48     1.35
+//
+// Under the ramp that shipped, in the ossuary, the region that IS the player
+// read BELOW the bullets around him — 1.72 against 1.79 — at a density taken
+// off that district's own boss fight. That is the critic's complaint stated as
+// a number, in a frame the game produces. The threshold is 1.20: under the
+// shipped margin with room, over everything the old ramp could reach.
+const MAX_LOST_PCT = 3;
+const MIN_PLAYER_OVER_PROJ = 1.2;
+const bad = [];
+for (const r of rows) {
+  if (r.population === 'stress' && r.lostPct > MAX_LOST_PCT) {
+    bad.push(`${r.district}: ${r.lostPct}% of the player is drawn over at ${r.projPx} projectile pixels`);
+  }
+  if (r.population === 'play') {
+    if (r.treatmentPx <= 0) {
+      bad.push(
+        `${r.district}: the priority pool contributes ZERO pixels at the density this `
+        + 'game produces - the ramp opens somewhere the player never stands',
+      );
+    }
+    const margin = r.playerMean / Math.max(1e-9, r.projMean);
+    if (margin < MIN_PLAYER_OVER_PROJ) {
+      bad.push(
+        `${r.district}: at the density this game produces the player reads ${r.playerMean}:1 `
+        + `against bullets at ${r.projMean}:1 - a margin of ${margin.toFixed(2)}, under ${MIN_PLAYER_OVER_PROJ}`,
+      );
+    }
+  }
+}
+console.log('');
+console.log(`gated: lostPct <= ${MAX_LOST_PCT} on the stress row (nothing is drawn over the player);`);
+console.log(`on the play row, treatmentPx > 0 and playerMean >= ${MIN_PLAYER_OVER_PROJ}x projMean - the`);
+console.log('region that is the player must out-read the bullets around him at a density');
+console.log('measured in the boss fights rather than at one only the capture rig makes.');
+if (bad.length) {
+  console.log('');
+  for (const b of bad) console.log(`  FAIL: ${b}`);
+  process.exit(1);
+}
+console.log('');
+console.log('the player is on top, and his priority pool opens in a real barrage');

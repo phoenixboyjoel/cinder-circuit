@@ -52,12 +52,36 @@ const URL_BASE = process.argv[2] ?? 'http://127.0.0.1:4173';
  * Minimum circular-hue separation between two rooms the player meets back to
  * back, in degrees.
  *
- * REPORTED, not thrown on, and deliberately so for now: this file is new and a
- * threshold it has never been run against is a guess wearing a gate's clothes.
- * The value is the smallest separation the three districts already hold against
- * each other on this statistic, so it describes shipped work rather than taste.
+ * This was REPORTED and not thrown on, "deliberately so for now: this file is
+ * new and a threshold it has never been run against is a guess wearing a gate's
+ * clothes." It has been run against now, and it throws. The value is unchanged:
+ * it is the smallest separation the three districts already hold against each
+ * other on this statistic, so it describes shipped work rather than taste.
+ *
+ * On the build that first ran it, the hub cleared the chapel by 13.4 degrees and
+ * the tool printed THIN and exited 0, which is the same shape of failure as
+ * every other instrument in this project that measured something and declined to
+ * decide: `npm run gates` was green while the first transition in the game
+ * carried no change of place.
  */
 const MIN_HUE_SEP = 45;
+
+/**
+ * Minimum pixels a piece of authored hub furniture must actually put on screen.
+ *
+ * Not a style rule — a presence rule. Four of the seven HUB_DECOR entries were
+ * being drawn correctly, every frame, behind the south wall or behind a pillar:
+ * `stores` measured 90 px of a 1360 px sprite and a `bench` 288 px of ~1000.
+ * 400 is comfortably under the smallest honest reading (the west bench, which
+ * loses 12% of its width behind the pillar on column 6) and comfortably over
+ * both of the failures.
+ *
+ * Note the two lit kinds — hearth and lampstand — measure their LIGHT as well
+ * as their body, because hiding one removes the point light it casts. Both of
+ * the buried lampstands still scored 963 px on nothing but spill, which is
+ * exactly why this number cannot be set from the lit kinds.
+ */
+const MIN_DECOR_PX = 400;
 
 const browser = await chromium.launch({
   args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
@@ -230,12 +254,22 @@ rows.push(await measure('ossuary', () => window.__cinder.debugApi.jumpToBoss('os
 
 await browser.close();
 
+const failures = [];
+
 console.log('\nhub furniture, pixels each item actually puts on screen:');
 console.table(decor);
-const dark = decor.filter((d) => d.pixels < 200);
+const dark = decor.filter((d) => d.pixels < MIN_DECOR_PX);
 if (dark.length) {
-  console.log(`  ${dark.length} authored decor item(s) draw under 200 px — art nothing shows:`);
-  for (const d of dark) console.log(`    ${d.kind} at (${d.x}, ${d.y}): ${d.pixels} px`);
+  console.log(`  ${dark.length} authored decor item(s) draw under ${MIN_DECOR_PX} px — art nothing shows:`);
+  for (const d of dark) {
+    console.log(`    ${d.kind} at (${d.x}, ${d.y}): ${d.pixels} px`);
+    failures.push(`${d.kind} at (${d.x}, ${d.y}) draws ${d.pixels} px, under ${MIN_DECOR_PX}`);
+  }
+  console.log('  The usual cause is not the sprite. Under the 54-degree camera a solid of');
+  console.log('  height h paints 0.7265h units of the floor BEHIND its own footprint, so');
+  console.log('  the south wall owns the last 1.71 units of every room and a pillar owns');
+  console.log('  2.25. tests/world.test.ts computes that band from WorldMesh\'s own height');
+  console.log('  constants and will name the entry before this tool has to.');
 } else {
   console.log('  every authored decor item is on screen');
 }
@@ -261,9 +295,20 @@ for (let i = 1; i < rows.length; i++) {
   const dl = +(b.world.p50 - a.world.p50).toFixed(1);
   worst = Math.min(worst, dh);
   const mark = dh >= MIN_HUE_SEP ? 'ok  ' : 'THIN';
+  if (dh < MIN_HUE_SEP) {
+    failures.push(`${a.label} -> ${b.label} separates by only ${dh} deg, under ${MIN_HUE_SEP}`);
+  }
   console.log(`  ${mark} ${a.label} -> ${b.label}: hue ${dh} deg, saturation ${ds >= 0 ? '+' : ''}${ds}, luminance p50 ${dl >= 0 ? '+' : ''}${dl}`);
 }
-console.log(`\nworst consecutive hue separation: ${worst} deg (reported against ${MIN_HUE_SEP})`);
+console.log(`\nworst consecutive hue separation: ${worst} deg (gated at ${MIN_HUE_SEP})`);
 console.log('the hub is the first room of the game and the room a run returns to.');
 console.log('If it does not separate from the chapel, the first transition in the');
 console.log('game carries no change of place.');
+
+if (failures.length) {
+  console.error(`\nFAIL: ${failures.length} problem(s) in the rooms the player walks through:`);
+  for (const f of failures) console.error(`  - ${f}`);
+  process.exitCode = 1;
+} else {
+  console.log('\nPASS: every consecutive pair separates, and every piece of hub furniture draws.');
+}

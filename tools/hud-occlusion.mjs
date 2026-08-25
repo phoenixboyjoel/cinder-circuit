@@ -51,6 +51,25 @@
  *          viewport — which was the box's own skirt below the prop's base, not
  *          a texel the game draws.
  *
+ *          IN BOTH OF THE HUB'S TWO STATES, and it used to be one. `arrival` is
+ *          the room as the player finds it. `at-altar`, `at-upgrades`,
+ *          `at-history`, `at-morrow`, `at-dummy` are the player standing ON
+ *          that station with its panel open — the state the 27 `ui-*-hub-altar`
+ *          / `-hub-board` / `-hub-station` captures are of, and the state in
+ *          which the largest plate in the product is on screen. All five
+ *          stations are scored in each pose, not only the one being visited:
+ *          THE BOARD sits over the MORROW station from the far side of the
+ *          room, and a row keyed on the station you walked to cannot see that.
+ *
+ * TWO WAYS TO LOSE A BOSS, AND ONLY ONE OF THEM IS THE HUD. `worstPct` is a
+ * share of what is ON SCREEN, and the frame edge takes its pixels first. So the
+ * boss is drawn a second time with the camera on it and the room clamp off, in
+ * the same evaluate with no simulation step between, and that mask is the
+ * denominator: `worstClipPct` is what the frame took and `worstSeenPct` is what
+ * is left for the player. Measured on the shipped build, the ossuary read
+ * offFrame 0, clip 78.69% and seen 4.71% in the same row — `boss-visible.mjs`'s
+ * whole statistic green while nineteen twentieths of the Hollow Sun was gone.
+ *
  * WHAT COUNTS AS OCCLUSION. The border box of any element under `#ui-root`
  * that paints a background, a background image or a visible border, and is not
  * `display:none`, `visibility:hidden` or `opacity:0`.
@@ -68,14 +87,19 @@
  * row. That is the specific way this project's instruments have gone quiet
  * before.
  *
- *   node tools/hud-occlusion.mjs [url]
+ *   node tools/hud-occlusion.mjs [url] [samples] [--gate=SCOPE]
  */
 
 import { chromium } from 'playwright';
 import { assertServedBuild, assertBuildIsFresh } from './served.mjs';
 import { MARKERS } from './telegraph-markers.mjs';
 
-const URL_BASE = process.argv[2] ?? 'http://127.0.0.1:4173';
+// Positional arguments are taken from the non-flag arguments only. `gates`
+// passes `--gate=hub-arrival`, and reading argv[2] blindly would have made that
+// flag the URL: the tool would have gone looking for a server called
+// "--gate=hub-arrival", failed to reach it, and taken the whole gate down.
+const POSITIONAL = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const URL_BASE = POSITIONAL[0] ?? 'http://127.0.0.1:4173';
 
 assertBuildIsFresh();
 const SERVED_BUILD = await assertServedBuild(URL_BASE);
@@ -97,17 +121,110 @@ const MAX_BOSS_WORST = 6.0;
 const MAX_BOSS_MEAN = 2.0;
 
 /**
- * A hub station is furniture with a sign on it, measured in the pose the game
- * itself puts the player in on arrival — which is the frame every `ui-*-hub*`
- * screenshot shows and the first thing a returning player sees.
+ * How much of the boss the player must be able to SEE at every sample.
+ *
+ * The two gates above are shares of what is on screen, and they cannot see the
+ * frame edge — which takes its pixels first. Measured on the shipped build at
+ * 1920x1080, the Hollow Sun's worst sample drew 41589 pixels against a 65000
+ * median because a boss that holds the arena centre slides off the TOP of the
+ * frame when the player walks to the far corner, and `boss-visible.mjs` called
+ * that 0% off frame the whole time because the CENTRE was still inside.
+ * Without this row a change that pushed more of a boss off screen would
+ * improve `worstPct`, because there would be less of it left for the plate to
+ * cover.
+ *
+ * 60%, and it is a floor rather than a target: a boss whose far side has left
+ * the frame is still readable, a boss of which the player can see two fifths is
+ * not. Stated as the number to argue with rather than as a fact.
+ */
+const MIN_BOSS_SEEN = 60.0;
+
+/**
+ * A hub station is furniture with a sign on it, and none of it may be behind a
+ * plate in either of the hub's two poses.
  *
  * Zero, and here the zero is affordable in a way it is not for a boss: the
  * stations stand at the room's own light anchors, five of them spread across a
  * room the camera fits, and the panels that reach them are anchored to the
  * screen edges. Nothing has to be squeezed for this to be zero; a panel simply
- * has to be somewhere a station is not.
+ * has to be somewhere a station is not. The `arrival` pose meets it at all 90
+ * subjects across nine viewports; the five `at-*` poses do not, and that is
+ * the whole of the reason the scope below exists.
  */
 const MAX_STATION = 0.0;
+
+/**
+ * WHAT THIS RUN IS ALLOWED TO FAIL ON, AND WHY THAT IS A FLAG AND NOT A CONSTANT.
+ *
+ * This instrument was written in the previous round, failed sixteen rows, and
+ * was left out of `npm run gates` — the third form of this project's favourite
+ * defect: a thing that exists, is registered nowhere and runs never. So it is
+ * in the gate now. But it cannot gate everything it measures yet, and pretending
+ * otherwise would either break the gate for everyone or launder a hundred real
+ * defects into an allowlist, and both of those are worse than saying so.
+ *
+ * Three of the four populations are not gateable today, for three different and
+ * unrelated reasons, and all three are written down rather than quietly dropped:
+ *
+ *   boss           NOT REPRODUCIBLE YET. The samples drive a live fight, and
+ *                  the boss's own brain runs on the wall clock: the same build
+ *                  measured the chapel's worst sample at 32.69% and 27.74% and
+ *                  the 1366x768 foundry at 48.15% and 10.20% on consecutive
+ *                  runs. Pinning the player fixed half of it — the twelve
+ *                  standing positions and the camera-at-rest wait are in — but
+ *                  the boss is still wherever its brain has taken it. The
+ *                  missing piece is a deterministic sim step on debugApi, which
+ *                  is src/game/Game.ts and not this round's file. Gating on a
+ *                  statistic that moves by 5x on one build gets the gate
+ *                  deleted, which is how the tool ended up outside it before.
+ *
+ *   marker         TWO ROWS THE HUD CANNOT MOVE OFF. Pinning the camera on the
+ *                  marker took this population from sixteen failures to four,
+ *                  and those four are two markers seen twice: the Furnace
+ *                  Saint's 8.5-unit vent band and the Hollow Sun's 18-unit
+ *                  Shadow Line. Both are drawn wider than the frame — the band
+ *                  is 17 world units across against a 20-unit view — so they
+ *                  reach the edges the plates are anchored to whatever the
+ *                  plates do. The lever is a shorter attack or a wider view,
+ *                  which is src/entities/brains/bosses.ts and the camera. The
+ *                  other twelve rows are 0% and stable to a tenth across three
+ *                  runs, so this population is one fix away from gateable.
+ *
+ *   hub-at-station 117 REAL FAILURES, ALL IN ANOTHER AGENT'S FILE. Every hub
+ *                  panel covers other stations: THE ALTAR hides RECORDS, MORROW
+ *                  and DUMMY completely at seven of nine viewports; THE STATION
+ *                  hides the MASKSMITH it belongs to at 1600x900 and 1680x1050.
+ *                  They are src/styles/menus.css, which this round may not
+ *                  touch. Recording a hundred rows into an allowlist would make
+ *                  them look handled.
+ *
+ * So `--gate=hub-arrival` gates the hub as the player finds it — the pose the
+ * tutorial-panel fix was made in, so that fix cannot regress — plus the
+ * instrument's own integrity for that population. Everything else is measured,
+ * printed with its numbers, and marked `report`. The scope is a command-line
+ * flag and it is spelled out in package.json, so the narrowness is the first
+ * thing a reader of the gate list sees rather than a constant buried here.
+ *
+ * Run it with no flag — `npm run audit:hudocc` — to gate everything.
+ */
+const GATE_SCOPE = (process.argv.find((a) => a.startsWith('--gate=')) ?? '--gate=all').slice(7);
+const GATED = GATE_SCOPE === 'all'
+  ? new Set(['boss', 'marker', 'hub-arrival', 'hub-at-station'])
+  : new Set(GATE_SCOPE.split(','));
+
+/**
+ * Decides one row: 'ok', 'fail' (gated and over), or 'report' (over, but its
+ * population is outside this run's scope). A 'report' is printed with the same
+ * numbers a 'fail' would be and does not change the exit code.
+ */
+function verdict(scope, values) {
+  const over = [];
+  for (const [field, { live, bound, dir }] of Object.entries(values)) {
+    if (dir === 'max' ? live > bound : live < bound) over.push(`${field} ${live} vs ${bound}`);
+  }
+  if (over.length === 0) return { state: 'ok', note: '' };
+  return { state: GATED.has(scope) ? 'fail' : 'report', note: over.join(', ') };
+}
 
 /**
  * Samples per district. Twelve, one per 320ms of steering, walks the player
@@ -117,7 +234,7 @@ const MAX_STATION = 0.0;
  * Overridable from the command line only to shorten a smoke run; the gate runs
  * the default.
  */
-const BOSS_SAMPLES = Number(process.argv[3] ?? 12);
+const BOSS_SAMPLES = Number(POSITIONAL[1] ?? 12);
 
 /** How different a pixel must be for the subject to own it. */
 const MASK_THRESHOLD = 10;
@@ -172,11 +289,11 @@ const HUB_VIEWPORTS = [
  * subjects below are sized from the art the game actually draws.
  */
 const STATIONS = [
-  { kind: 'altar', label: 'ARMOURY' },
-  { kind: 'upgrades', label: 'MASKSMITH' },
-  { kind: 'history', label: 'RECORDS' },
-  { kind: 'morrow', label: 'MORROW' },
-  { kind: 'dummy', label: 'DUMMY' },
+  { kind: 'altar', label: 'ARMOURY', panel: 'altar' },
+  { kind: 'upgrades', label: 'MASKSMITH', panel: 'upgrades' },
+  { kind: 'history', label: 'RECORDS', panel: 'history' },
+  { kind: 'morrow', label: 'MORROW', panel: 'morrow' },
+  { kind: 'dummy', label: 'DUMMY', panel: 'dummy' },
 ];
 
 /**
@@ -239,13 +356,16 @@ const bossRows = [];
 const markerRows = [];
 const stationRows = [];
 const problems = [];
+/** Every problem carries the population it belongs to; see GATE_SCOPE. */
+const problem = (scope, text) => problems.push({ scope, text });
+const scopeOfPose = (pose) => (pose === 'arrival' ? 'hub-arrival' : 'hub-at-station');
 
 for (const vp of VIEWPORTS) {
   const page = await browser.newPage({ viewport: { width: vp.width, height: vp.height } });
   page.on('pageerror', (e) => console.log('  page error:', e.message));
   await page.goto(URL_BASE, { waitUntil: 'networkidle', timeout: 60000 });
   await page.waitForFunction(
-    () => window.__cinder?.debugApi?.ready?.() === true, null, { timeout: 120000 },
+    () => window.__cinder?.debugApi?.ready?.() === true, null, { timeout: 240000 },
   );
   await page.mouse.click(vp.width / 2, vp.height / 2);
 
@@ -260,18 +380,71 @@ for (const vp of VIEWPORTS) {
     await page.waitForTimeout(1400);
 
     const samples = [];
+    let notArrived = 0;
     for (let i = 0; i < BOSS_SAMPLES; i++) {
-      // Walk the arena the way a fight does, so the boss is measured at a
-      // spread of screen positions rather than at wherever it happened to be.
-      await page.evaluate((n) => {
+      // TWELVE STATIONS, AND THE SAMPLE IS TAKEN WHEN THE CAMERA HAS STOPPED.
+      //
+      // This used to point the stick at one of four arena corners and wait a
+      // flat 320 ms. The player never arrived, so every sample was taken
+      // somewhere along a walk whose length is set by the wall clock — and the
+      // camera, which is what decides where on screen the boss lands, was
+      // wherever the damping had got to. Measured across two runs of builds
+      // that differed elsewhere, the chapel's worst sample read 0.68% and then
+      // 12.66%: a swing of eighteen times on a statistic that is supposed to
+      // describe a plate that had not moved. A gate that noisy does not get
+      // believed and then does not get kept.
+      //
+      // So: twelve distinct standing positions around the arena, driven with
+      // the real movement code (`steerTo` is the movement stick, not a
+      // teleport, and it goes through collision), and the sample is taken only
+      // once the player has ARRIVED and the camera has come to rest. Arrival
+      // and rest are both polled rather than waited out, so a slow frame at
+      // 3840x2160 costs time and not correctness. A station the player could
+      // not reach is counted and reported instead of being sampled anyway.
+      const arrived = await page.evaluate(async ([n, total]) => {
         const g = window.__cinder;
         const r = g.world.room;
-        if (!r) return;
-        const pts = [[3, 3], [r.width - 3, 3], [r.width - 3, r.height - 3], [3, r.height - 3]];
-        const t = pts[n % 4];
-        g.debugApi.steerTo(t[0], t[1]);
-      }, i);
-      await page.waitForTimeout(320);
+        if (!r) return true;
+        const m = 3;
+        const stations = [
+          [m, m], [r.width / 2, m], [r.width - m, m],
+          [r.width - m, r.height / 2], [r.width - m, r.height - m],
+          [r.width / 2, r.height - m], [m, r.height - m], [m, r.height / 2],
+          [r.width / 2 - 4, r.height / 2 - 3], [r.width / 2 + 4, r.height / 2 - 3],
+          [r.width / 2 + 4, r.height / 2 + 3], [r.width / 2 - 4, r.height / 2 + 3],
+        ];
+        const t = stations[n % Math.min(total, stations.length)];
+        // THE STATION IS WHAT THE ROOM'S OWN PATHFINDER SAYS IT IS.
+        //
+        // The twelve above are geometry, and the foundry's arena is flooded:
+        // six of them are standing in water. Steering at a point the player
+        // cannot occupy burns the whole budget and then reports a pose nothing
+        // pinned, which is the reproducibility problem again wearing a different
+        // hat. `pathTo` is the game's own walkable path, so its last waypoint is
+        // the closest place to that corner a player could actually stand — and
+        // it is a pure function of the tile map, so it is the same place on
+        // every run.
+        const path = g.debugApi.pathTo(t[0], t[1]);
+        const goal = path.length ? path[path.length - 1] : { x: t[0], y: t[1] };
+        const frame = () => new Promise((res) => requestAnimationFrame(() => res()));
+        let ok = false;
+        for (let k = 0; k < 240; k++) {
+          if (g.debugApi.steerTo(goal.x, goal.y) < 0.6) { ok = true; break; }
+          await frame();
+        }
+        g.debugApi.stopSteering();
+        // And now the camera, which is damped and lags the player it follows.
+        let last = '';
+        let still = 0;
+        for (let k = 0; k < 180 && still < 5; k++) {
+          const key = `${g.camera.x.toFixed(3)},${g.camera.y.toFixed(3)}`;
+          still = key === last ? still + 1 : 0;
+          last = key;
+          await frame();
+        }
+        return ok;
+      }, [i, BOSS_SAMPLES]);
+      if (!arrived) notArrived++;
       const s = await page.evaluate(
         ({ thr, paintersSrc }) => {
           const g = window.__cinder;
@@ -305,7 +478,36 @@ for (const vp of VIEWPORTS) {
           api.hideEnemies(true);
           redraw();
           const without = shot();
+
+          // ---- AND THE SAME MASK WITH THE BOSS WHOLE ----
+          //
+          // WHY. Everything above is a share OF WHAT IS ON SCREEN, and the
+          // frame edge takes pixels before the HUD ever gets a chance to. On
+          // the shipped build the Hollow Sun's worst sample drew 41589 pixels
+          // against a 65000-pixel median, because a boss that stands still at
+          // the arena centre slides off the TOP of the frame when the player
+          // walks to the far corner — and `boss-visible.mjs` reported 0% off
+          // frame through all of it, because the boss's CENTRE was still
+          // inside. Scoring the HUD against the clipped remainder inherits
+          // that blindness: a change that pushed more of the boss off screen
+          // would IMPROVE this tool's headline number.
+          //
+          // So the boss is drawn once more with the camera on it and the room
+          // clamp off. Nothing steps the simulation — the camera is snapped
+          // and put back inside the same evaluate — so the two masks are the
+          // same pose of the same animation frame at the same scale, and the
+          // only difference between them is where the camera is pointing.
+          const cam = g.camera;
+          const keepCam = { x: cam.x, y: cam.y, bounds: cam.bounds };
+          cam.bounds = null;
+          cam.snapTo(boss.x, boss.y);
+          redraw();
+          const refWithout = shot();
           api.hideEnemies(false);
+          redraw();
+          const refWith = shot();
+          cam.bounds = keepCam.bounds;
+          cam.snapTo(keepCam.x, keepCam.y);
           api.hideTelegraphs(false);
           redraw();
           for (const [e, x, y] of parked) { e.x = x; e.y = y; }
@@ -351,10 +553,40 @@ for (const vp of VIEWPORTS) {
               }
             }
           }
+          // The reference mask: how many pixels the boss draws when the whole
+          // of it is inside the frame. Its own bounding box is returned too —
+          // a reference that is ITSELF touching an edge is not a denominator,
+          // and the caller fails the row rather than dividing by it.
+          const Ra = refWith.d;
+          const Rb = refWithout.d;
+          let full = 0;
+          let rMinX = W;
+          let rMinY = H;
+          let rMaxX = -1;
+          let rMaxY = -1;
+          for (let row = 0; row < H; row++) {
+            const cy = H - 1 - row;
+            const base = row * W * 4;
+            for (let x = 0; x < W; x++) {
+              const i = base + x * 4;
+              const diff = Math.abs(Ra[i] - Rb[i])
+                + Math.abs(Ra[i + 1] - Rb[i + 1])
+                + Math.abs(Ra[i + 2] - Rb[i + 2]);
+              if (diff <= thr) continue;
+              full++;
+              if (x < rMinX) rMinX = x;
+              if (x > rMaxX) rMaxX = x;
+              if (cy < rMinY) rMinY = cy;
+              if (cy > rMaxY) rMaxY = cy;
+            }
+          }
           const worst = [...byName.entries()].sort((a, b) => b[1].n - a[1].n)[0] ?? null;
           return {
             total,
             covered,
+            full,
+            refTouchesEdge: rMaxX < 0
+              || rMinX === 0 || rMinY === 0 || rMaxX === W - 1 || rMaxY === H - 1,
             pct: total ? +(100 * covered / total).toFixed(2) : 0,
             box: maxX < 0 ? null : { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 },
             worst: worst ? { name: worst[0], px: worst[1].n, alpha: worst[1].alpha } : null,
@@ -363,22 +595,43 @@ for (const vp of VIEWPORTS) {
         },
         { thr: MASK_THRESHOLD, paintersSrc: PAINTERS_SRC },
       );
-      if (s.error) { problems.push(`${vp.name} ${district}: ${s.error}`); continue; }
+      if (s.error) { problem('boss', `${vp.name} ${district}: ${s.error}`); continue; }
       if (s.total === 0) {
-        problems.push(`${vp.name} ${district}: the boss produced NO pixels — nothing was measured`);
+        problem('boss', `${vp.name} ${district}: the boss produced NO pixels — nothing was measured`);
+        continue;
+      }
+      // A denominator that is itself clipped is not a denominator. Said out
+      // loud rather than divided by, because a silently wrong population is
+      // the failure this instrument was written to end.
+      if (s.full === 0 || s.refTouchesEdge) {
+        problem('boss', `${vp.name} ${district}: the reference frame did not contain the whole boss`
+          + ` (${s.full} px, box touches the edge) — seenPct would be measured against a clipped`
+          + ' denominator and the sample is dropped instead');
         continue;
       }
       samples.push(s);
     }
     await page.evaluate(() => window.__cinder.debugApi.stopSteering());
+    if (notArrived) {
+      problem('boss', `${vp.name} ${district}: the player could not reach ${notArrived} of`
+        + ` ${BOSS_SAMPLES} standing positions, so those samples are of a pose nothing pinned`);
+    }
 
     if (samples.length === 0) {
-      problems.push(`${vp.name} ${district}: no usable samples`);
+      problem('boss', `${vp.name} ${district}: no usable samples`);
       continue;
     }
     const pcts = samples.map((s) => s.pct);
     const worstIdx = pcts.indexOf(Math.max(...pcts));
     const offFrame = samples.filter((s) => !s.onFrame).length;
+    // What the player can actually see: on screen AND not under a plate, over
+    // the whole boss. The two ways of losing a boss are added here rather than
+    // reported apart, because they trade against each other — the plate covers
+    // less of a boss that the frame has already eaten.
+    const seen = samples.map((s) => +(100 * (s.total - s.covered) / s.full).toFixed(2));
+    const clipped = samples.map((s) => +(100 * (1 - s.total / s.full)).toFixed(2));
+    const seenWorstIdx = seen.indexOf(Math.min(...seen));
+    const wbox = samples[worstIdx].box;
     bossRows.push({
       viewport: vp.name,
       district,
@@ -389,7 +642,12 @@ for (const vp of VIEWPORTS) {
       worstAlpha: samples[worstIdx].worst?.alpha ?? 0,
       anyCovered: pcts.filter((p) => p > 0).length,
       offFrame,
+      worstClipPct: Math.max(...clipped),
+      worstSeenPct: seen[seenWorstIdx],
+      meanSeenPct: +(seen.reduce((a, b) => a + b, 0) / seen.length).toFixed(2),
       bossPx: samples[worstIdx].total,
+      fullPx: samples[worstIdx].full,
+      worstBox: wbox ? `${wbox.x},${wbox.y} ${wbox.w}x${wbox.h}` : '—',
     });
 
     // ---- and the wind-up markers, in the same arena and the same frame ----
@@ -435,7 +693,16 @@ for (const vp of VIEWPORTS) {
           w.player.y = -50;
           let index;
           if (mk.on) {
-            if (bossIndex >= 0) api.placeEnemy(bossIndex, room.width / 2, room.height / 2 - 9);
+            // OFF THE FIELD, not nine units north. `hideTelegraphs` hides EVERY
+            // telegraph, so the A/B diff is "all wind-up ink on screen" and not
+            // "this declaration" — and a boss parked at the top of the room is
+            // still in frame with the camera on the arena centre, so whatever
+            // it happened to be winding up joined the mask. Measured: the
+            // chapel's 0.75 Spitter ring read 0% and then 44.72% behind the
+            // boss plate on two runs of the same build, on a marker 0.96 units
+            // across drawn in the middle of the screen. The 44.72 was the Bell
+            // Warden's own marker. Parked at -50 it cannot contribute.
+            if (bossIndex >= 0) api.placeEnemy(bossIndex, -50, -50);
             if (!api.spawnEnemyAt(mk.on, room.width / 2, room.height / 2)) {
               return { error: `could not spawn ${mk.on} to own this marker` };
             }
@@ -450,6 +717,29 @@ for (const vp of VIEWPORTS) {
             facing: coneFacing, index, ...anchor,
           });
           if (!held) return { error: `holdTelegraph refused ${mk.shape} ${mk.r}` };
+
+          // THE CAMERA IS PINNED ON THE MARKER, AND IT WAS NOT BEFORE.
+          //
+          // `holdTelegraph` freezes the marker and not the camera, and the
+          // steering above only POINTS the stick at the arena centre — the
+          // player does not arrive inside the 1.2s it is given, and the boss
+          // secondary focus pulls the target further off. Measured on the
+          // shipped build at 1920x1080 in the chapel, the camera came to rest
+          // at world y 6.45 against an arena centre of 9.00: 2.55 units, which
+          // at 77.7 px per unit of depth is 198 px of downward push. That is
+          // what put a 3.7-unit annulus — whose ink ends 367 px from its own
+          // centre in a frame whose half-height is 540 — under the bottom bar
+          // and produced a 17.73% reading. The plate had not moved; the
+          // population had. This is the fourth un-pinned term this project has
+          // found inside an instrument, and the third inside a telegraph one.
+          //
+          // Pinned, the row asks the question it claims to ask: with the fight
+          // framed, is any part of a kill-zone boundary behind a plate? A
+          // marker that is only behind the HUD because the camera was pointing
+          // somewhere else is a framing reading, and camera-fit owns that.
+          const cam = g.camera;
+          const keepCam = { x: cam.x, y: cam.y };
+          cam.snapTo(room.width / 2, room.height / 2);
 
           const redraw = () => { g.scene.draw(g.world, g.camera, 0); g.scene.finish(g.camera); };
           const shot = () => {
@@ -491,11 +781,14 @@ for (const vp of VIEWPORTS) {
             }
           }
           const worst = [...byName.entries()].sort((a, b) => b[1].n - a[1].n)[0] ?? null;
+          cam.snapTo(keepCam.x, keepCam.y);
           return {
             total,
             covered,
             pct: total ? +(100 * covered / total).toFixed(2) : 0,
             by: worst ? worst[0] : '—',
+            camPinned: `${(room.width / 2).toFixed(2)},${(room.height / 2).toFixed(2)}`,
+            camWas: `${keepCam.x.toFixed(2)},${keepCam.y.toFixed(2)}`,
           };
         },
         {
@@ -504,17 +797,18 @@ for (const vp of VIEWPORTS) {
         },
       );
       if (s.error) {
-        problems.push(`${vp.name} ${district} marker ${m.shape} ${m.r}: ${s.error}`);
+        problem('marker', `${vp.name} ${district} marker ${m.shape} ${m.r}: ${s.error}`);
         continue;
       }
       if (s.total < MIN_MARKER_PIXELS) {
-        problems.push(`${vp.name} ${district} marker ${m.shape} ${m.r}: only ${s.total} px drawn`
+        problem('marker', `${vp.name} ${district} marker ${m.shape} ${m.r}: only ${s.total} px drawn`
           + ' — too little to measure, so this marker was NOT covered by the gate');
         continue;
       }
       markerRows.push({
         viewport: vp.name, district, shape: m.shape, r: m.r,
-        markerPx: s.total, pct: s.pct, by: s.by, from: m.from,
+        markerPx: s.total, pct: s.pct, by: s.by,
+        camPinned: s.camPinned, camWas: s.camWas, from: m.from,
       });
     }
   }
@@ -526,7 +820,7 @@ for (const vp of HUB_VIEWPORTS) {
   page.on('pageerror', (e) => console.log('  page error:', e.message));
   await page.goto(URL_BASE, { waitUntil: 'networkidle', timeout: 60000 });
   await page.waitForFunction(
-    () => window.__cinder?.debugApi?.ready?.() === true, null, { timeout: 120000 },
+    () => window.__cinder?.debugApi?.ready?.() === true, null, { timeout: 240000 },
   );
   await page.mouse.click(vp.width / 2, vp.height / 2);
   // Through a run and back, because that is the state a player reaches the hub
@@ -536,7 +830,7 @@ for (const vp of HUB_VIEWPORTS) {
   await page.evaluate(() => window.__cinder.debugApi.hub());
   await page.waitForTimeout(900);
 
-  const rows = await page.evaluate(({ paintersSrc, stations }) => {
+  const hubEval = ({ paintersSrc, stations, only }) => {
     const g = window.__cinder;
     const api = g.debugApi;
     const painters = (0, eval)(`(${paintersSrc})`)();
@@ -552,6 +846,7 @@ for (const vp of HUB_VIEWPORTS) {
     };
     const out = [];
     for (let i = 0; i < stations.length; i++) {
+      if (only >= 0 && i !== only) continue;
       const st = stations[i];
       const a = anchors[i];
 
@@ -638,30 +933,112 @@ for (const vp of HUB_VIEWPORTS) {
       }
     }
     return { out };
-  }, { paintersSrc: PAINTERS_SRC, stations: STATIONS });
+  };
 
-  if (rows.error) {
-    problems.push(`${vp.name} hub: ${rows.error}`);
-  } else {
+  const collect = (rows, pose, expected) => {
+    if (rows.error) {
+      problem(scopeOfPose(pose), `${vp.name} hub ${pose}: ${rows.error}`);
+      return;
+    }
     for (const r of rows.out) {
       // A subject with no area is a subject that was not measured. Saying so is
       // the whole difference between this and the gate it replaces.
       if (r.onScreenPx <= 0) {
-        problems.push(`${vp.name} hub: ${r.station} ${r.part} has no on-screen area to measure`);
+        problem(scopeOfPose(pose), `${vp.name} hub ${pose}: ${r.station} ${r.part} has no on-screen area`);
       }
-      stationRows.push({ viewport: vp.name, ...r });
+      stationRows.push({ viewport: vp.name, pose, ...r });
     }
-    if (rows.out.length !== STATIONS.length * 2) {
-      problems.push(`${vp.name} hub: ${rows.out.length} subjects, expected ${STATIONS.length * 2}`);
+    if (rows.out.length !== expected) {
+      problem(scopeOfPose(pose), `${vp.name} hub ${pose}: ${rows.out.length} subjects, expected ${expected}`);
     }
+  };
+
+  collect(
+    await page.evaluate(hubEval, { paintersSrc: PAINTERS_SRC, stations: STATIONS, only: -1 }),
+    'arrival', STATIONS.length * 2,
+  );
+
+  // ---- AND THE POSE THE 27 HUB SCREENSHOTS ARE OF ----
+  //
+  // The pass above measures the hub as the player finds it, with no station
+  // panel open. That is one of the two states the hub has, and it is not the
+  // one the ui-*-hub-altar, -hub-board and -hub-station captures exist to
+  // show: those are taken with the player STANDING AT a station and its panel
+  // open, which is when the largest plate in the product is on screen and the
+  // camera has centred the very prop the plate might be covering. Measuring
+  // only the arrival pose is the same shape of hole as measuring only the boss
+  // centre — a population that excludes the case the subject was named for.
+  //
+  // The player is placed on the anchor rather than walked to it. `stepHub`
+  // re-derives `activeStation` from the player's distance every frame, so a
+  // teleport reaches the identical state a walk does, in 500ms instead of five
+  // seconds; `debugMove` is not read in `stepHub` at all, which is why
+  // tools/capture.mjs has to press keys and this does not.
+  //
+  // The room-entry banner is waited out first. It is a two-second animation
+  // that plays once on arriving in the hub, and at 1600x900 it caught the
+  // ARMOURY's sign for 12.7% while station 0 was being measured — a number that
+  // depends on how fast the machine got there and would have made this gate a
+  // coin toss. It is a transition and not a state, so it is waited out rather
+  // than excluded, and if it never leaves that is reported.
+  const bannerGone = await page
+    .waitForFunction(() => {
+      const el = document.querySelector('.cc-banner');
+      return !el || getComputedStyle(el).display === 'none';
+    }, null, { timeout: 6000 })
+    .then(() => true, () => false);
+  if (!bannerGone) {
+    problem('hub-arrival', `${vp.name} hub: the entry banner was still on screen after 6s`);
+  }
+
+  for (let i = 0; i < STATIONS.length; i++) {
+    const opened = await page.evaluate((n) => {
+      const g = window.__cinder;
+      const a = g.debugApi.lightAnchors()[n];
+      if (!a) return false;
+      g.world.player.x = a.x;
+      g.world.player.y = a.y;
+      return true;
+    }, i);
+    if (!opened) {
+      problem('hub-at-station', `${vp.name} hub at-station: no anchor ${i} for ${STATIONS[i].label}`);
+      continue;
+    }
+    await page.waitForTimeout(500);
+    // The panel has to BE open or the row is measuring the arrival pose again
+    // under a different name. Asserted, not assumed.
+    const isOpen = await page.evaluate(
+      (sel) => !!document.querySelector(sel)?.classList.contains('is-open'),
+      `.cc-hub__${STATIONS[i].panel}`,
+    );
+    if (!isOpen) {
+      problem('hub-at-station', `${vp.name} hub at-station ${STATIONS[i].label}: the panel never opened, so`
+        + ' this row would have measured the plain hub');
+      continue;
+    }
+    // ALL FIVE STATIONS, not just the one being stood at.
+    //
+    // Measuring only the subject station asks "does this panel cover the thing
+    // that opened it", and the answer to that is half the defect. At 1280x1024
+    // THE BOARD's plate sits exactly over the MORROW station while the player
+    // is at RECORDS on the other side of the room — a station the pose was not
+    // about, hidden by a panel that had no business being near it, and
+    // invisible to a row keyed on the station being visited. The subject is
+    // named in the pose so the two are still told apart.
+    collect(
+      await page.evaluate(hubEval, { paintersSrc: PAINTERS_SRC, stations: STATIONS, only: -1 }),
+      `at-${STATIONS[i].panel}`, STATIONS.length * 2,
+    );
   }
   await page.close();
 }
 
 await browser.close();
 
-console.log('\nBOSS — share of the boss\'s own on-screen pixels behind a HUD element that paints\n');
+console.log('\nBOSS — how much of the boss the player can see, and what took the rest\n');
 console.table(bossRows);
+console.log('\nWIND-UP MARKERS — share of a marker\'s ink behind a HUD element that paints\n');
+console.table(markerRows);
 console.log('\nHUB STATIONS — share of a station\'s projected box behind one\n');
 console.table(stationRows);
 
@@ -675,56 +1052,102 @@ worstAlpha the BACKGROUND alpha of that element, printed and never gated. This
            background is set to. See the note at the top of this file.
 anyCovered how many of the samples had ANY of the boss behind the HUD.
 offFrame   the old boss-visible question — boss centre outside the camera frame
-           — carried here so the two readings sit side by side. It was 0 for all
-           three districts while the plate was across the Hollow Sun.
-bossPx     the size of the mask at the worst sample, so a row that measured
-           almost nothing cannot pass quietly.
+           — carried here so the three readings sit side by side. It was 0 for
+           all three districts while the plate was across the Hollow Sun, and
+           it is STILL 0 on rows where the frame edge has taken a third of the
+           boss, which is the whole reason the next two columns exist.
+worstClipPct  the largest share of the boss that was outside the frame at any
+           sample, measured against a second capture of the same animation
+           frame with the camera snapped onto the boss and the room clamp off.
+           Nothing steps the simulation between the two, so the only difference
+           between them is where the camera points.
+worstSeenPct  the smallest share of the WHOLE boss that was both on screen and
+meanSeenPct   not under a plate; and its mean over the fight. THIS IS THE
+           NUMBER A PLAYER EXPERIENCES. It is gated at ${MIN_BOSS_SEEN}%. The two
+           masks are taken at different camera positions, so nearest-sampling
+           moves a few edge texels between them and an uncovered boss reads
+           99.1 to 100.2 rather than exactly 100: read anything inside a per
+           cent of 100 as "whole", and note that it makes the gate slightly
+           generous rather than slightly strict.
+bossPx /   the size of the on-screen mask and of the reference mask at the worst
+fullPx     sample, so a row that measured almost nothing cannot pass quietly.
+worstBox   where on screen the boss was at that sample. A box whose y is 0 is a
+           boss standing against the top edge, which is what the plate is over.
 
 HUB pct is the share of a station's own drawn area behind a painting HUD
-element, with the player standing where the hub puts them on arrival. Two parts
-per station, both sized from the renderer's own numbers rather than from a box
-chosen here: prop is the billboard drawHubStation pushes (rect.w/32 by rect.h/32
-world units, centre-bottom at h = 0) and label is the plate and glyph run
-drawHubLabels floats at h = 1.9, clamped inside the camera the way drawLabel
-clamps it. Both are a LOWER bound on the union: overlapping plates are scored by
-the largest single one.
+element. Two parts per station, both sized from the renderer's own numbers
+rather than from a box chosen here: prop is the billboard drawHubStation pushes
+(rect.w/32 by rect.h/32 world units, centre-bottom at h = 0) and label is the
+plate and glyph run drawHubLabels floats at h = 1.9, clamped inside the camera
+the way drawLabel clamps it. Both are a LOWER bound on the union: overlapping
+plates are scored by the largest single one.
+
+pose is which of the hub two states the row is of. arrival is the player
+where the hub puts them, no station panel open. at-station is the player
+standing ON the station with its own panel open — the state the 27
+ui-*-hub-altar, -hub-board and -hub-station captures exist to show, when
+the largest plate in the product is on screen and the camera has centred the
+prop it might be covering. Only the first of the two used to be measured.
 
 MARKER rows are every declaration in tools/telegraph-markers.mjs, held through
 the real World.warn* path at progress ${MARKER_PROGRESS} with the owner in the middle of the
 arena and every other body, the player included, off the field. A marker that
 could not be held, or that drew fewer than ${MIN_MARKER_PIXELS} pixels, is a FAILURE and not a
 skipped row — a gate quietly measuring nine of ten markers is how this project
-lost four rounds.
+lost four rounds. camPinned is where the camera was put for the measurement
+and camWas is where the steering had actually left it: the gap between those
+two columns is the reading this row used to be.
 
-gated: no boss over ${MAX_BOSS_WORST}% at its worst sample or ${MAX_BOSS_MEAN}% on the mean of a fight;
-no wind-up marker over ${MAX_MARKER}%; no hub station over ${MAX_STATION}%.`);
+gated: no boss over ${MAX_BOSS_WORST}% at its worst sample or ${MAX_BOSS_MEAN}% on the mean of a fight,
+and none under ${MIN_BOSS_SEEN}% seen at any sample; no wind-up marker over ${MAX_MARKER}%;
+no hub station over ${MAX_STATION}% in either pose.`);
 
 let bad = 0;
+let reported = 0;
+const tag = (v) => (v.state === 'fail' ? 'FAIL  ' : v.state === 'report' ? 'report' : 'ok    ');
+const score = (v) => { if (v.state === 'fail') bad++; else if (v.state === 'report') reported++; };
+
 for (const r of bossRows) {
-  const fail = r.worstPct > MAX_BOSS_WORST || r.meanPct > MAX_BOSS_MEAN;
-  if (fail) bad++;
-  console.log(`  ${fail ? 'FAIL' : 'ok  '} ${r.viewport} ${r.district}: worst ${r.worstPct}%`
-    + ` (${r.worstBy}, bg alpha ${r.worstAlpha}), mean ${r.meanPct}%,`
-    + ` covered in ${r.anyCovered}/${r.samples} samples`);
+  const v = verdict('boss', {
+    worstPct: { live: r.worstPct, bound: MAX_BOSS_WORST, dir: 'max' },
+    meanPct: { live: r.meanPct, bound: MAX_BOSS_MEAN, dir: 'max' },
+    worstSeenPct: { live: r.worstSeenPct, bound: MIN_BOSS_SEEN, dir: 'min' },
+  });
+  score(v);
+  console.log(`  ${tag(v)} ${r.viewport} ${r.district}:`
+    + ` HUD worst ${r.worstPct}% (${r.worstBy}, bg alpha ${r.worstAlpha}), mean ${r.meanPct}%,`
+    + ` covered in ${r.anyCovered}/${r.samples};`
+    + ` seen worst ${r.worstSeenPct}% (frame took ${r.worstClipPct}%), mean ${r.meanSeenPct}%`
+    + (v.note ? `  [${v.note}]` : ''));
 }
 for (const r of markerRows) {
-  const fail = r.pct > MAX_MARKER;
-  if (fail) bad++;
-  console.log(`  ${fail ? 'FAIL' : 'ok  '} ${r.viewport} ${r.district} ${r.shape} ${r.r}:`
-    + ` ${r.pct}% behind ${r.by}  (${r.from})`);
+  const v = verdict('marker', { pct: { live: r.pct, bound: MAX_MARKER, dir: 'max' } });
+  score(v);
+  console.log(`  ${tag(v)} ${r.viewport} ${r.district} ${r.shape} ${r.r}:`
+    + ` ${r.pct}% behind ${r.by}  (${r.from})${v.note ? `  [${v.note}]` : ''}`);
 }
 for (const r of stationRows) {
-  const fail = r.pct > MAX_STATION;
-  if (fail) bad++;
-  console.log(`  ${fail ? 'FAIL' : 'ok  '} ${r.viewport} ${r.station} ${r.part}:`
-    + ` ${r.pct}% behind ${r.by}`);
+  const v = verdict(scopeOfPose(r.pose), { pct: { live: r.pct, bound: MAX_STATION, dir: 'max' } });
+  score(v);
+  console.log(`  ${tag(v)} ${r.viewport} ${r.pose} ${r.station} ${r.part}:`
+    + ` ${r.pct}% behind ${r.by}${v.note ? `  [${v.note}]` : ''}`);
 }
+// A subject that could not be staged or measured is not a defect with a number
+// on it; it is the instrument going quiet, which is the thing this file exists
+// to prevent. It is scored in its own population's scope all the same, because
+// a population this run is not gating is one this run cannot vouch for either.
 for (const p of problems) {
-  bad++;
-  console.log(`  FAIL ${p}`);
+  if (GATED.has(p.scope)) { bad++; console.log(`  FAIL   ${p.text}`); } else {
+    reported++;
+    console.log(`  report ${p.text}`);
+  }
 }
 
+const outside = [...GATED].join(',');
+console.log(`
+gate scope: ${outside}. ${reported} row(s) measured, over their bound, and`
+  + ` outside it — printed above with their numbers and NOT failing this run.`);
 console.log(bad
-  ? `\n${bad} subject(s) the HUD paints over`
-  : '\nthe HUD paints over neither a boss nor a hub station');
+  ? `${bad} row(s) inside the gate scope that are not allowed to be there`
+  : 'nothing inside the gate scope is over its bound');
 process.exit(bad ? 1 : 0);

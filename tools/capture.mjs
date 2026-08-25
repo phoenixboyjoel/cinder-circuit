@@ -10,6 +10,13 @@
  *   node tools/capture.mjs                  # against http://127.0.0.1:4173
  *   node tools/capture.mjs --url=http://127.0.0.1:5173
  *   node tools/capture.mjs --quick          # smoke only, fewer shots
+ *   node tools/capture.mjs --ui-only        # the DOM sweep, no fights
+ *
+ * `--ui-only` exists because the full pass drives two real boss fights and a
+ * benchmark before it ever reaches the sweep, and the sweep is the half that
+ * changes when a menu changes. Re-shooting 117 UI images should not cost a
+ * playthrough. It runs the same `uiSweep` the full pass does, with the same
+ * assertions, so a shot taken this way is the shot the full pass would take.
  */
 
 import { chromium } from 'playwright';
@@ -34,6 +41,8 @@ assertBuildIsFresh();
 const SERVED_BUILD = await assertServedBuild(URL_BASE);
 console.log(`measuring ${SERVED_BUILD} at ${URL_BASE}`);
 const QUICK = args.includes('--quick');
+/** Skips the two full passes and runs only the DOM sweep. See the header. */
+const UI_ONLY = args.includes('--ui-only');
 
 /**
  * The full pass: world art, combat, bosses, the benchmark and the save round
@@ -130,19 +139,82 @@ const CUT_PROBE = () => {
   const out = { leaves: 0, cut: 0, silent: [] };
   const root = document.querySelector('.cc-menus');
   if (!root) return out;
+  // THE WINDOW IS A CLIPPER AND THIS PROBE COULD NOT SEE IT.
+  //
+  // `clipper` walks up looking for an ancestor with non-visible overflow and
+  // returns null when there is none, and the loop below used to `continue` on
+  // null — so a line of type that ran off the BOTTOM OF THE SCREEN, with no
+  // scroll port anywhere above it, was not cut, was not silent, and was not
+  // even counted. The probe reported "0 of 366 text leaves silently cut" at all
+  // nine viewports while THE ALTAR's three weapon cards were running past the
+  // bottom edge of a 1920x1080 frame. Same shape as every other defect this
+  // project keeps finding: the population excluded the case.
+  //
+  // The window edge is scored separately from a CSS overflow box because there
+  // is no affordance that can excuse it. A scroll port may cut a line, provided
+  // it says so with a visible bar; nothing says "there is more of this sentence
+  // below your monitor".
+  //
+  // AND IT IS THE PART STILL SHOWING THAT IS SCORED. A row scrolled out of a
+  // port is off screen too, and it is not a defect — the port clipped it and
+  // the port has a bar that says so. So the element's rect is first intersected
+  // with every clipping ancestor, which is the part a player can actually see
+  // through the ports above it, and only THAT is compared with the window. A
+  // leaf the ports have already hidden entirely is skipped: it is the port's
+  // business and the test above already covers it.
+  const vw = document.documentElement.clientWidth;
+  const vh = document.documentElement.clientHeight;
+  //
+  // The walk STOPS AT THE UI ROOT, and that is not a detail. `html` and `body`
+  // both carry `overflow: hidden` and both measure exactly the viewport, so a
+  // walk that runs all the way up intersects every element with the window and
+  // the comparison below can never be anything but zero. Written that way first
+  // and it turned 31 reported problems into a clean sweep — the check would
+  // have shipped as a line of code that always passes, which is the same defect
+  // in a probe that it is in a gate.
+  const throughPorts = (e, r) => {
+    let box = { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+    for (let p = e.parentElement; p && p !== root.parentElement; p = p.parentElement) {
+      const s = getComputedStyle(p);
+      if (s.overflowY === 'visible' && s.overflowX === 'visible') continue;
+      const pr = p.getBoundingClientRect();
+      box = {
+        top: Math.max(box.top, pr.top),
+        bottom: Math.min(box.bottom, pr.bottom),
+        left: Math.max(box.left, pr.left),
+        right: Math.min(box.right, pr.right),
+      };
+    }
+    return box;
+  };
   for (const e of root.querySelectorAll('*')) {
     if (!vis(e)) continue;
     const t = (e.textContent || '').trim();
     if (!t || [...e.children].some((c) => (c.textContent || '').trim().length)) continue;
     out.leaves++;
+    const r = e.getBoundingClientRect();
+    // One leaf counts once however many edges took a bite out of it, so that
+    // "N of M leaves cut" is a count of leaves and not of reasons.
+    let counted = false;
+    const shown = throughPorts(e, r);
+    if (shown.bottom - shown.top > 0.5 && shown.right - shown.left > 0.5) {
+      const off = Math.max(0, -shown.top) + Math.max(0, shown.bottom - vh)
+        + Math.max(0, -shown.left) + Math.max(0, shown.right - vw);
+      if (off > 0.5) {
+        out.cut++;
+        counted = true;
+        out.silent.push(
+          `${Math.round(off)}px off SCREEN "${t.slice(0, 40)}" <${e.className || e.tagName}>`,
+        );
+      }
+    }
     const c = clipper(e);
     if (!c) continue;
-    const r = e.getBoundingClientRect();
     const cr = c.getBoundingClientRect();
     const cut = Math.max(0, cr.top - r.top) + Math.max(0, r.bottom - cr.bottom)
       + Math.max(0, cr.left - r.left) + Math.max(0, r.right - cr.right);
     if (cut <= 0.5) continue;
-    out.cut++;
+    if (!counted) out.cut++;
     if (!announced(c)) {
       out.silent.push(`${Math.round(cut)}px off "${t.slice(0, 40)}" <${e.className || e.tagName}>`);
     }
@@ -166,7 +238,7 @@ async function main() {
   });
   const results = [];
 
-  for (const vp of VIEWPORTS) {
+  for (const vp of (UI_ONLY ? [] : VIEWPORTS)) {
     console.log(`\n=== ${vp.name} ===`);
     const context = await browser.newContext({
       viewport: { width: vp.width, height: vp.height },
@@ -578,9 +650,24 @@ async function uiSweep(results) {
       };
       await page.evaluate(() => window.__cinder.debugApi.hub());
       await settle(page, 600);
-      // 5 seconds of walking at 80ms a step. The hub is 26x18 units and the
-      // player crosses it in about two.
-      for (let step = 0; step < 62; step++) {
+      // WALK UNTIL THE PANEL OPENS OR THE PLAYER STOPS CLOSING THE DISTANCE.
+      //
+      // This was a flat 62 steps of 80ms — five seconds, on the reasoning that
+      // the hub is 26x18 units and the player crosses it in about two. That
+      // reasoning is about SIMULATED time and the budget is spent in WALL time,
+      // and the two are not the same under SwiftShader: at 3840x2160 the frame
+      // costs enough that five wall seconds are not five simulated ones, and
+      // `3840x2160 hub-board: never reached the station — never opened (closed)`
+      // is what that looks like from outside. A fixed wall-clock budget for a
+      // job measured in world units is a resolution-dependent flake, and a rig
+      // that flakes at one viewport of nine gets its assertion deleted.
+      //
+      // So the budget is progress, not time: 240 steps is the ceiling, and the
+      // walk gives up early only when 25 consecutive steps have failed to get
+      // measurably closer — which is a player wedged on geometry, and says so.
+      let best = Infinity;
+      let stalled = 0;
+      for (let step = 0; step < 240; step++) {
         const st = await page.evaluate(([i, sel]) => {
           const g = window.__cinder;
           const anchors = g.debugApi.lightAnchors();
@@ -601,6 +688,11 @@ async function uiSweep(results) {
         }, [STATION_ORDER.indexOf(id), STATION_PANEL[id]]);
         if (st.missing) { await release(); return 'no such station anchor'; }
         if (st.open) { await release(); return null; }
+        if (st.dist < best - 0.02) { best = st.dist; stalled = 0; } else { stalled++; }
+        if (stalled >= 25) {
+          await release();
+          return `the player stopped closing the distance ${st.dist.toFixed(2)} units short`;
+        }
         const want = new Set();
         if (st.dx > 0.2) want.add(MOVE_KEYS.right);
         if (st.dx < -0.2) want.add(MOVE_KEYS.left);

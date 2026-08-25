@@ -32,27 +32,95 @@ import type { NpcDecorKind } from '../../art/sprites/npc.ts';
  * also the only place in the game where that convention costs nothing, because
  * the hub is the one room with nothing in it that can hurt you.
  *
- * `tests/world.test.ts` asserts every entry lands on a walkable tile of
- * `hub_lantern` and that its kind is one Assets.ts actually rasterises. Without
- * that, a furniture list and a grid that must agree are two files that can
- * silently drift, and a decor point that lands in a wall draws a hearth halfway
- * into a stone block with nothing to say so.
+ * The paragraph that used to stand here said "`tests/world.test.ts` asserts
+ * every entry lands on a walkable tile of `hub_lantern` and that its kind is
+ * one Assets.ts actually rasterises. Without that, a furniture list and a grid
+ * that must agree are two files that can silently drift, and a decor point that
+ * lands in a wall draws a hearth halfway into a stone block with nothing to say
+ * so." No such test existed. `grep HUB_DECOR tests/` matched nothing at all, so
+ * the guarantee was a description of a test rather than a test — this project's
+ * trap 7 wearing a fourth coat, an ASSERTION registered in prose and never
+ * written. It exists now, and it caught what the prose predicted plus a failure
+ * mode the prose did not have: a decor point can land on perfectly walkable
+ * floor and still be invisible, because something SOLID stands between it and
+ * the camera.
+ *
+ * THE PROJECTION RULE, which is what actually constrains this list.
+ *
+ * The camera is orthographic at CAMERA_PITCH_DEG = 54 and yaw 0, so a point at
+ * world (x, y, z) lands on the same screen row as the ground point
+ * y - z * cot(54) = y - 0.7265z. A solid tile on row `ty` of height `h`
+ * therefore paints the screen band that runs, in ground-equivalent y, from
+ * `ty - 0.7265h` (the far edge of its top face) down to `ty + 1` where its
+ * south face is drawn, or only to `ty + 1 - 0.7265h` where that face is culled.
+ * Anything standing inside that band, in the same columns, is behind it.
+ *
+ *   WALL_HEIGHT   2.35  ->  a wall blanks 1.707 units of floor behind itself
+ *   PILLAR_HEIGHT 3.10  ->  a pillar blanks 2.252
+ *   COVER_HEIGHT  0.72  ->  a cover block blanks 0.523
+ *
+ * The south wall sits on row 13 and has no south face of its own — WorldMesh
+ * culls a face whose neighbour is at least as tall, and out of bounds counts as
+ * WALL — so it paints ground-equivalent 11.29 to 12.29, which swallows the top
+ * three quarters of row 12 and the bottom 0.71 of row 11. What is left of row 12
+ * below that is not a reprieve: the frame's own bottom edge, once the camera has
+ * clamped against the south wall, cuts it too. Three of the seven items this
+ * list shipped with stood on row 12.
+ *
+ * MEASURED before the fix, `node tools/room-identity.mjs`, which diffs the
+ * frame with each item hidden and counts the pixels that move:
+ *
+ *   hearth    (9.5,  6.5)   9018 px
+ *   bench     (13.5, 7.5)    288 px   behind the pillar on (13, 8)
+ *   stores    (5.5, 12.5)     90 px   behind the south wall
+ *   lampstand (2.5,  6.5)   3375 px
+ *   lampstand (17.5, 6.5)   3375 px
+ *   lampstand (7.5, 12.5)    963 px   behind the south wall; that 963 is mostly
+ *   lampstand (12.5,12.5)    963 px   its LIGHT rather than its body — hiding a
+ *                                     lit item also removes the light it casts,
+ *                                     which is why neither reads as zero. The
+ *                                     identical sprite in the clear reads 3375.
+ *
+ * So four of the seven pieces of furniture authored for this room were drawn
+ * correctly, every frame, somewhere no player could see them. That is a fifth
+ * form of trap 7 and the one this file can commit on its own: art that IS
+ * referenced, IS drawn, and is still invisible.
+ *
+ * After the move, every item reads in the clear — hearth 9081, benches 4860 and
+ * 5004, stores 7731, all four lampstands 3375 — and
+ * `tests/world.test.ts` recomputes the arithmetic above from WorldMesh's own
+ * height constants and fails if any entry drops under 70% visible.
  */
 export const HUB_DECOR: ReadonlyArray<{ kind: NpcDecorKind; x: number; y: number }> = [
   // The fire the room is named for, one column west of the door axis so that
   // walking in from the north passes the hearth rather than through it.
   { kind: 'hearth', x: 9.5, y: 6.5 },
-  // Morrow's bench, drawn up to the fire from the east.
-  { kind: 'bench', x: 13.5, y: 7.5 },
-  // What the building keeps, in the south-west corner behind the records board.
-  { kind: 'stores', x: 5.5, y: 12.5 },
+  // Two benches, drawn up to the fire from either side. Two rather than one
+  // because one bench is furniture and two are an arrangement — the room has to
+  // say that people sit here, not that a bench exists.
+  //
+  // The east one was on (13.5, 7.5). A bench is 1.3125 units wide, so it
+  // straddled the pillar on column 13 for 1.0 of that width, and its whole
+  // 0.545-unit screen band sat inside the 2.25 units that pillar blanks: 25.0%
+  // of it was clear of solids by the test's arithmetic and 288 px of it reached
+  // the frame. The west one at 7.5 loses 0.155 units of its left edge to the
+  // pillar on column 6, which is 88.1% clear and reads as depth rather than as
+  // a bench with a bite out of it.
+  { kind: 'bench', x: 7.5, y: 7.5 },
+  { kind: 'bench', x: 11.5, y: 7.5 },
+  // What the building keeps. Was on row 12 and therefore behind the south wall;
+  // row 10 is the southernmost row that is wholly in frame.
+  { kind: 'stores', x: 5.5, y: 10.5 },
   // Four lamps, at the walls rather than in the open. A chapel lights itself
   // with braziers standing in the middle of the floor; a room somebody lives in
-  // puts the light where the furniture is.
+  // puts the light where the furniture is. The southern pair were on row 12,
+  // which put both bodies behind the south wall and left only their spill in
+  // the frame; they are on row 10 now, directly below the northern pair, so the
+  // two side walls each carry a matched pair.
   { kind: 'lampstand', x: 2.5, y: 6.5 },
   { kind: 'lampstand', x: 17.5, y: 6.5 },
-  { kind: 'lampstand', x: 7.5, y: 12.5 },
-  { kind: 'lampstand', x: 12.5, y: 12.5 },
+  { kind: 'lampstand', x: 2.5, y: 10.5 },
+  { kind: 'lampstand', x: 17.5, y: 10.5 },
 ];
 
 export const SPECIAL_TEMPLATES: readonly RoomTemplate[] = [

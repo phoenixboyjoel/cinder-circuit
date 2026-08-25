@@ -233,8 +233,10 @@ async function measure(row) {
     // Where the reference player stands while the wind-up is declared. Along
     // +x from the owner so the declaration's own axis is reproducible, and at
     // a distance that lets every driver's entry condition fire — the Spitter
-    // refuses to commit outside SPIT_RANGE +/- SPIT_BAND.
-    const refDist = 5.0;
+    // refuses to commit outside SPIT_RANGE +/- SPIT_BAND, and the Brass Guard
+    // refuses outside GUARD_ENGAGE while committing mid-turn inside it, so
+    // that row names its own.
+    const refDist = r.refDist ?? 5.0;
     const refX = cx + refDist;
     const refY = cy;
 
@@ -284,6 +286,15 @@ async function measure(row) {
           owner.setState('reposition');
           owner.stateTime = 1;
           owner.timerA = 99;
+          break;
+        case 'guard':
+          // The Brass Guard has no clock at all: it commits out of
+          // `reposition` the moment the player is inside GUARD_ENGAGE and it
+          // has line of sight. So the doorway is simply to let it walk, which
+          // is why this row stands the reference player further out than the
+          // others — see `refDist` on the row.
+          owner.setState('reposition');
+          owner.stateTime = 1;
           break;
         default:
           break;

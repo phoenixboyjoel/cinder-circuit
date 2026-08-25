@@ -218,9 +218,41 @@ const OUTLINE_TINT = OUTLINE;
  * player "so they are never lost in the dark", and this is that lamp with a
  * floor under it.
  *
- * WHERE THE KNEE COMES FROM. The density table above, not a guess. Four is
- * above the busiest combat room's maximum of three, so the pool never opens
- * outside a barrage.
+ * WHERE THE KNEE COMES FROM, AND WHY IT MOVED. The density table above is
+ * real and it is measured at the WRONG RADIUS. `_p33_density.mjs` samples
+ * 2.2 / 3.2 / 4.5 units; the renderer counts at `PRIORITY_RADIUS` = 2.4, which
+ * is not one of them, and both ramp constants were argued from the 3.2 row.
+ * A count within 3.2 units is roughly 1.8x a count within 2.4 on the same
+ * frame, so a knee of 4 and a full point of 12 read off that row are, at the
+ * radius the code uses, a knee of about 7 and a full point of about 21.
+ *
+ * That is the population trap this project has now been bitten by five times:
+ * a measurement that silently does not cover what the thing it justifies
+ * covers. Measured at 2.4 exactly (`tools/_p16_dense.mjs`, 22s per room, one
+ * sample per animation frame, god mode, same six rooms):
+ *
+ *   room              p50  p90  p99  max
+ *   chapel  boss        0    5    7    7
+ *   foundry boss        0    1   10   11
+ *   ossuary boss        0    3    6    8
+ *   chapel  combat      0    0    0    0
+ *   foundry combat      0    1    2    3
+ *   ossuary combat      0    1    1    1
+ *
+ * Against knee 4 / full 12 that pool NEVER REACHED FULL STRENGTH in any of the
+ * six: pctFull 0 everywhere, maxStrength 0.38 / 0.88 / 0.50 in the three boss
+ * fights, and in the chapel — the first boss and the district the critic frame
+ * came from — the strongest it ever got was alpha 0.55 * 0.38 = 0.21. It also
+ * opened at all on only 4.4-10.8% of boss-fight frames. The treatment was
+ * shipped, measured at strength 1.0 by tools/player-salience.mjs, and could
+ * not reach strength 1.0 in play.
+ *
+ * 3 and 7 are read off the same table. Three is the busiest combat room's
+ * MAXIMUM, so the pool is still exactly zero in all three combat rooms — the
+ * property the old knee was chosen for is kept, at the radius that decides it.
+ * Seven is the chapel boss fight's p99, so a real barrage reaches full
+ * strength rather than a third of it, and the foundry and the ossuary reach it
+ * on their own p99 and max respectively.
  *
  * WHY THE RADIUS IS 2.4 AND NOT 3.2. tools/decor-salience.mjs spawns a fixed
  * ring of 24 hostile bullets at EXACTLY 2.6 units from the player and defines
@@ -232,8 +264,8 @@ const OUTLINE_TINT = OUTLINE;
  * together, and decor-salience's own projPx is the check.
  */
 const PRIORITY_RADIUS = 2.4;
-const PRIORITY_KNEE = 4;
-const PRIORITY_FULL = 12;
+const PRIORITY_KNEE = 3;
+const PRIORITY_FULL = 7;
 
 /** World-unit radius of the pool, and its opacity at full strength. */
 const PRIORITY_POOL_R = 1.7;
@@ -668,6 +700,49 @@ export class SceneRenderer {
     weight = 1,
     /** The upward copy. Defaults to a lighter step of the rim colour. */
     topTint = rimTint,
+    /**
+     * The downward copy — the edge that meets the ground.
+     *
+     * It exists because a rim built from ONE value cannot separate a figure
+     * from a floor at that value, and the enemy rim was built from two values
+     * that are both above the darkest chapel floor. tools/sprite-clip.mjs now
+     * names its own worst case: a `charger` standing at the unlit end of
+     * `chapel_chain_bridge` measured 1.07:1 whole-enemy separation against a
+     * ground of 0.02249 relative luminance, and the sign was LIGHTER — the
+     * sprite plus every one of its four offset copies came out brighter than
+     * the floor, by 7%. HOSTILE.body is 0.269 relative luminance and
+     * HOSTILE.core is 0.938, and an offset copy is tinted by its own texel's
+     * luminance, so the band that pokes out from behind the sprite is
+     * `tint * edgeLuma`; with both tints above the floor there is no value in
+     * the whole figure that the floor cannot match.
+     *
+     * A three-value rim — light above, hostile red on the flanks, dark where
+     * it meets the ground — is the pixel-art answer and it is what the PLAYER
+     * already has (RUNNER.outline below, RUNNER.mask above). Defaults to
+     * `rimTint`, so nothing that does not ask for it changes.
+     */
+    bottomTint = rimTint,
+    /**
+     * Rings past the first. Defaults to the same three values, which is what
+     * the player has always had.
+     *
+     * The three-value rim above is the right SHAPE of fix and on its own it is
+     * worth almost nothing, which is measurable rather than arguable: with
+     * `bottomTint` alone the worst whole-enemy separation moved 1.07 -> 1.07
+     * and the best row moved 2.41 -> 2.45. One texel of the four-copy band
+     * meets the floor, and a mass mean taken over the darkest 70% of a 486
+     * pixel figure cannot be moved by re-tinting twenty of them.
+     *
+     * What moves it is AREA at a value no floor in the game reaches. The
+     * outline batch is built `lit: false`, so a rim's luminance is a constant
+     * across a room while the floor's is not — which is the actual mechanism
+     * behind the chapel reading: at the unlit end of `chapel_chain_bridge` the
+     * enemy sprite itself is nearly black, so the figure IS its rim, and the
+     * rim was HOSTILE.body at 0.269 and HOSTILE.core at 0.938 with nothing
+     * below either. A second ring at HOSTILE.outline (0.0068) puts a value in
+     * every enemy that no floor between 0.011 and 0.045 can match.
+     */
+    outerTint = rimTint,
     /** Which batch to push into. The player uses his own, above the bullets. */
     target: SpriteBatch = this.outlines,
   ): void {
@@ -696,7 +771,8 @@ export class SceneRenderer {
           w, hh,
           u0: rect.u0, v0: rect.v0, uw: rect.u1 - rect.u0, vh: rect.v1 - rect.v0,
           rotation: 0, flip,
-          tint: i === 3 ? topTint : rimTint, tintAmount: 1,
+          tint: ring > 1 ? outerTint : i === 3 ? topTint : i === 2 ? bottomTint : rimTint,
+          tintAmount: 1,
           emissive: 0, alpha: alpha * (i === 3 ? 0.9 : 0.82),
           anchorX: 0.5 + (i === 0 ? ax * ring : i === 1 ? -ax * ring : 0),
           anchorY: (i === 2 ? ay * ring : i === 3 ? -ay * ring : 0),
@@ -1263,7 +1339,13 @@ export class SceneRenderer {
         // HOSTILE.body, not contrastRim: contrastRim is white, and the player
         // already carries a near-white rim off his ceramic mask, so a white
         // enemy rim would have marked hostiles with the player's own cue.
-        flip, alpha, HOSTILE.body, 1, HOSTILE.core,
+        //
+        // HOSTILE.outline on the DOWNWARD copy, which is the only one of the
+        // four that meets the floor. It is the same family — the dark rim the
+        // projectile sprites are already authored with — so the red marking
+        // the paragraph above is about is untouched on the flanks and the top,
+        // and the figure gains the one value it did not have. See `bottomTint`.
+        flip, alpha, HOSTILE.body, 2, HOSTILE.core, HOSTILE.outline, HOSTILE.outline,
       );
       if (!this.hideEnemySprites) {
         this.sprites.pushFrame(rect, e.x, e.h + bob, e.y, e.isBoss ? 1 : scale, {
@@ -1431,16 +1513,28 @@ export class SceneRenderer {
       );
       if (strength > 0) this.pushPriorityPool(p.x, p.y, strength);
     }
-    // Two texels, for the player only. One texel is one pixel at a 640x360
-    // internal buffer, which cannot separate a character from a floor whose
-    // luminance he already matches.
+    // Two texels. One texel is one pixel at a 640x360 internal buffer, which
+    // cannot separate a character from a floor whose luminance he already
+    // matches.
+    //
+    // Enemies are now two texels as well, so this is no longer what tells the
+    // player apart from them. What does is the VALUES in the two rings: his
+    // are RUNNER.outline under a RUNNER.mask crown — dark violet under near
+    // white — and theirs are HOSTILE.outline under a red flank and a
+    // HOSTILE.core crown. One figure on screen is rimmed violet-and-bone and
+    // every other one is rimmed red.
     this.pushOutline(
       rect, p.x, p.h, p.y, rect.w / 32, rect.h / 32, flip, alpha,
       // RUNNER.outline, not the shared near-neutral OUTLINE: the eight
       // tinted copies are the pixels the foundry's cyan bloom repaints
       // most, so a neutral rim there is what pulled the coat's hue off
       // its authored value in that district.
-      RUNNER.outline, 2, RUNNER.mask, this.playerLayer,
+      // bottomTint is spelled out rather than defaulted only because the batch
+      // argument now sits behind it; it is RUNNER.outline either way, which is
+      // the darkest value on the sprite and already the thing that meets the
+      // floor.
+      RUNNER.outline, 2, RUNNER.mask, RUNNER.outline, RUNNER.outline,
+      this.playerLayer,
     );
     this.playerLayer.pushFrame(rect, p.x, p.h, p.y, 1, { flip, alpha, tint, tintAmount });
 
@@ -1811,9 +1905,28 @@ export class SceneRenderer {
     };
   }
 
+  /**
+   * Did any batch drop draws this frame because it was full?
+   *
+   * ALL EIGHT, not the four it used to name. `outlines`, `playerLayer`,
+   * `groundTop` and `overlay` were missing, and `outlines` is the one that
+   * matters most here: enemies now push eight instances each rather than four,
+   * so at ENEMY_CAP = 64 the worst case is 512 of its 900 slots against 256
+   * before. That is comfortable, and a headroom figure is not a substitute for
+   * the check — the whole failure mode of a fixed-capacity batch is that it
+   * drops silently, and a reader who saw four of the eight batches named here
+   * would reasonably conclude the other four could not.
+   *
+   * NEEDS OWNER: nothing calls this, and nothing calls `stats` either. Both
+   * are debug hooks with no consumer anywhere in src/, tests/ or tools/. The
+   * natural home is the debug overlay or the frame loop, which are not this
+   * round's files.
+   */
   get overflowed(): boolean {
     return this.fx.overflowed > 0 || this.sprites.overflowed > 0
-      || this.ground.overflowed > 0 || this.bullets.overflowed > 0;
+      || this.ground.overflowed > 0 || this.bullets.overflowed > 0
+      || this.outlines.overflowed > 0 || this.playerLayer.overflowed > 0
+      || this.groundTop.overflowed > 0 || this.overlay.overflowed > 0;
   }
 
   dispose(): void {

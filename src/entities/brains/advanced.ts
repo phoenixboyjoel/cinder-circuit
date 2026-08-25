@@ -150,8 +150,28 @@ const GUARD_RECOVER = 1.2;
 const GUARD_REACH = 2.3;
 /** Half-arc of the overhead itself, in radians. */
 const GUARD_SWING_ARC = 1.0;
+/**
+ * Twinshot's widened overhead. Named rather than written `GUARD_REACH + 0.5`
+ * at the swing, because the wind-up marker has to declare the SAME number the
+ * hit test reads and an inline literal at one of the two sites is exactly how
+ * a marker and its attack drift apart. `tests/telegraph.test.ts` also resolves
+ * the declaration out of this source, and it refuses to guess at an
+ * expression it does not recognise.
+ */
+const GUARD_TWIN_REACH = 2.8;
+const GUARD_TWIN_ARC = 1.35;
 const GUARD_DAMAGE = 14;
 const GUARD_ENGAGE = 2.0;
+
+/** How far the overhead reaches. One number, read by the marker and the hit test. */
+function guardReach(e: Enemy): number {
+  return isTwin(e) ? GUARD_TWIN_REACH : GUARD_REACH;
+}
+
+/** Half-angle of the overhead about `facing`. Same contract as `guardReach`. */
+function guardArc(e: Enemy): number {
+  return isTwin(e) ? GUARD_TWIN_ARC : GUARD_SWING_ARC;
+}
 
 /**
  * What the plate actually stops. Explosions and shock go around it and are the
@@ -213,6 +233,39 @@ export const brassGuardBrain: EnemyBrain = {
           e.setState('telegraph');
           e.setAnim('telegraph');
           w.audio.playAt('enemy_telegraph', w.panOf(e.x), w.distOf(e.x, e.y), { volume: 0.55 });
+          // A CONE, and it is the same shape and the same fields as the Bell
+          // Warden's hammer: `guardSwing` resolves `d <= reach + p.radius` and
+          // `|angleDelta(atan2(dy, dx), e.facing)| <= arc`, one hit test at one
+          // moment against a sector. The Warden's version of it has been
+          // declared since the shape split; this one declared NOTHING, and an
+          // undeclared wind-up is not unmarked - `drawTelegraph` falls back to
+          // `max(1.4, radius * 2.6)`, which for a 0.52-radius Guard is a
+          // 1.4-unit DISC over a sector reaching 2.64 units across 114.6
+          // degrees.
+          //
+          // Measured rather than reasoned about, by declaring that fallback so
+          // `tools/marker-truth.mjs` could drive it (`--only guard-swing`, 180
+          // damaging grid points):
+          //
+          //   fallback disc r1.4   90 of 180 damaging points OUTSIDE the mark,
+          //                        the worst by 1.15 units against a 0.34
+          //                        allowance; and 132 of its 192 marked points
+          //                        were ground the swing never reaches
+          //   cone r2.3 +/-1.0     0 uncovered, worstOut 0, 0 over-warned
+          //
+          // So it was wrong in both directions at once - half the kill zone
+          // unmarked, and 69% of the mark on ground that cannot hurt you,
+          // because it claimed a full circle when the back of the Guard is the
+          // one place the swing cannot reach. That is the exact counterplay
+          // its own codex line teaches ("roll past its shoulder, and the back
+          // of it is as soft as anything else down here"): the marker was
+          // contradicting the tutorial text for the same enemy.
+          //
+          // The direction is `facing`, live, for the reason
+          // `warnCone` reads that field rather than a copy: the plate turns at
+          // GUARD_TURN_RATE for the whole wind-up and a snapshot would go
+          // stale inside 1/60s.
+          w.warnCone(e, guardReach(e), guardArc(e), HAZARD.warn, 0.22);
         }
         break;
 
@@ -290,9 +343,8 @@ function guardSwing(e: Enemy, w: World): void {
   // Twinshot has no projectile pattern to duplicate. Instead it extends the one
   // effect it does have: slightly longer reach and a slightly wider arc. The
   // telegraph length is untouched, so the read stays the same.
-  const twin = isTwin(e);
-  const reach = GUARD_REACH + (twin ? 0.5 : 0);
-  const arc = GUARD_SWING_ARC + (twin ? 0.35 : 0);
+  const reach = guardReach(e);
+  const arc = guardArc(e);
 
   const cx = e.x + Math.cos(e.facing) * reach * 0.5;
   const cy = e.y + Math.sin(e.facing) * reach * 0.5;

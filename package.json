@@ -27,7 +27,11 @@
     "audit:edges": "node tools/edge-rule.mjs",
     "audit:telegraph": "node tools/telegraph-contrast.mjs",
     "audit:markertruth": "node tools/marker-truth.mjs",
-    "gates": "node tools/layer-audit.mjs && node tools/figure-ground.mjs && node tools/pixel-grid.mjs && node tools/visual-metrics.mjs && node tools/camera-fit.mjs && node tools/offscreen-fire.mjs && node tools/repeat-audit.mjs && node tools/sprite-clip.mjs && node tools/telegraph-contrast.mjs && node tools/marker-truth.mjs && node tools/decor-salience.mjs && node tools/edge-rule.mjs",
+    "audit:rooms": "node tools/room-identity.mjs",
+    "audit:hudocc": "node tools/hud-occlusion.mjs",
+    "audit:keys": "node tools/key-contrast.mjs",
+    "audit:salience": "node tools/player-salience.mjs",
+    "gates": "node tools/layer-audit.mjs && node tools/figure-ground.mjs && node tools/pixel-grid.mjs && node tools/visual-metrics.mjs && node tools/camera-fit.mjs && node tools/offscreen-fire.mjs && node tools/repeat-audit.mjs && node tools/sprite-clip.mjs && node tools/telegraph-contrast.mjs && node tools/marker-truth.mjs && node tools/decor-salience.mjs && node tools/edge-rule.mjs && node tools/hud-occlusion.mjs --gate=hub-arrival && node tools/key-contrast.mjs && node tools/room-identity.mjs && node tools/player-salience.mjs",
     "verify": "npm run test && npm run build && node tools/playthrough.mjs && npm run gates"
   },
   "dependencies": {

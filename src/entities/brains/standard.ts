@@ -208,7 +208,13 @@ export const spitterBrain: EnemyBrain = {
           //    gate uses, the shipped 0.75 edge marker is 12,123 px of a
           //    1920x1080 frame (0.58%) and an 8-unit, 23.5-degree cone is
           //    37,989 (1.83%) — 3.1x. The foundry's first combat room holds a
-          //    Spitter wind-up in 57-63% of its frames with two at once.
+          //    Spitter wind-up in 54-63% of its frames with two at once. That
+          //    is a RANGE and not a reading: it is a live fight, the Spitters
+          //    are on their own 1.4s clocks, and the same probe returned 54.0
+          //    on a re-run of the round after the one that first measured
+          //    57-63. The drift figure above is the one this decision rests
+          //    on and that one is driven directly rather than sampled — it
+          //    reproduces at 13.1 exactly.
           //
           // 3. And the intuition that a cone would over-claim its ground is
           //    itself wrong, measured: `tools/marker-truth.mjs` reads the fan

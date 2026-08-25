@@ -124,8 +124,14 @@ export class Game {
    * How far into the hub's own light the frame currently is, 0..1.
    *
    * Eased rather than switched, so walking out of the Lantern into district
-   * one is a change of light the player watches happen rather than a cut. See
-   * HUB_GRADE below for what it drives and for the measurements.
+   * one is a change of light the player watches happen rather than a cut.
+   *
+   * It drives the COMPOSITE knobs only — vignette, bloom, character exposure —
+   * because those persist across a room load and would otherwise cut. The
+   * room's own key light and exposure are installed by `applyHubRig` at load
+   * time and need no fade: `setDistrict` rewrites them on the same line that
+   * loads the next room, so there is never a frame where the hub's key is over
+   * district geometry. See HUB_KEY below for the measurements.
    */
   private hubLight = 0;
   /**
@@ -695,6 +701,10 @@ export class Game {
 
   private loadRoomVisuals(room: RoomInstance, district: DistrictId): void {
     this.scene.setDistrict(district);
+    // The hub is not a district and stops borrowing one here. setDistrict has
+    // just installed the chapel's light rig; applyHubRig rotates the key out of
+    // it. See HUB_KEY for the measurements.
+    if (room.kind === 'hub') this.applyHubRig();
     // setDistrict has just installed CHARACTER_EXPOSURE for this district;
     // read it back before applyHubLight starts scaling it, or the hub's lift
     // compounds on itself every frame.
@@ -1614,53 +1624,130 @@ export class Game {
    *   prop, every station, the player and his lamp share the remaining 5.43%.
    *   Set dressing cannot move a frame statistic that four surfaces own.
    *
-   * Those four surfaces are chapel textures under chapel lighting, and both the
-   * texture set and the light rig are keyed on DistrictId — content/districtData
-   * and render/SceneRenderer. Neither is reachable from here. What IS reachable
-   * is the composite's colour grade, which has been declared, wired to a uniform
-   * and implemented in the shader since PixelPipeline was written and which
-   * nothing in the game has ever assigned: `tintAmount` was 0 for the entire
-   * life of the program. That is this project's trap 7 in its first form, an
-   * artefact registered and never referenced, and it is exactly the lever this
-   * room needs — it is the only thing that reaches all 94.57%.
+   * Those four surfaces are chapel textures, and the texture set is keyed on
+   * DistrictId in content/districtData — not reachable from here. THE LIGHT RIG
+   * IS. `SceneRenderer.lights.uniforms` is public, `setDistrict` writes it on
+   * every room load, and `loadRoomVisuals` owns the line after that call. So the
+   * hub can keep the chapel's stone and stop borrowing the chapel's light.
    *
-   * WHAT IT DOES, physically. The composite computes
-   * `mix(c, uTintColor * (0.3 + 0.7 * luma(c)), a)`, and the hub's linear
-   * luminance is 0.02-0.06 nearly everywhere, so that second term is within a
-   * few percent of a CONSTANT `0.31 * uTintColor`. This is therefore an airlight
-   * term: a fixed warm add, plus a (1 - a) scale. It is what a room full of
-   * hearth smoke and lamp light does to a frame and it is not what a corridor
-   * does, which is the distinction the hub has to carry.
+   * WHY THAT IS THE LEVER AND THE COMPOSITE GRADE WAS NOT.
    *
-   * MEASURED, 1920x1080, tools/room-identity.mjs' statistic, hub only:
+   * The previous round reached for `PixelPipeline.tintAmount` — declared, wired
+   * to a uniform and never assigned since the file was written — and graded the
+   * whole composite 12% toward a tallow yellow. It was the right instinct about
+   * reach and the wrong instrument. The composite computes
+   * `mix(c, uTintColor * (0.3 + 0.7 * luma(c)), a)` and the hub's linear
+   * luminance is 0.02-0.06 nearly everywhere, so the second term is within a few
+   * percent of a CONSTANT: the grade is an ADDITIVE airlight, and additive terms
+   * destroy ratios. A key light is a MULTIPLIER, and Michelson contrast
+   * |a-b|/(a+b) is scale-invariant, so a key can move a room without touching
+   * any ratio in it.
    *
-   *   grade off            hue 21.5  sat 0.243  p05 14.3  p50 42.7  p95 70.7
-   *   0xffd24a at 0.12     hue 37.2  sat 0.382  p05 44.5  p50 60.1  p95 81.3
+   * Measured on one frame, one page, nothing but these knobs moving
+   * (tools/_p53_keysweep.mjs and tools/_p53_pick.mjs, 1920x1080, hub):
    *
-   * against district one at hue 18.6 / 0.226 / p50 38.6. So the first
-   * transition in the game goes from 2.9 degrees of hue separation to 18.6, and
-   * from -0.017 of saturation to +0.156.
+   *                                 hue    sat    p05   p50   floor/wallTop
+   *   chapel rig, no grade          21.6   0.249  14.3  42.9  0.335
+   *   + tallow grade 0.12           37.3   0.388  44.5  59.5  0.194
+   *   green key, no grade          122.6   0.322  13.7  41.3  0.347
    *
-   * THE COST, AND WHY IT IS PAID BACK RATHER THAN ACCEPTED. An airlight term
-   * lifts the blacks, and lifting the blacks costs figure/ground — which in a
-   * room with no combat means the PLAYER and the five stations. Measured by
-   * hiding the player's own batch and diffing, so the population is exactly the
-   * pixels he owns against the ground they cover: Michelson 0.251 ungraded,
-   * 0.168 at this grade, a 33% loss. `setCharacterExposure` reaches the two lit
-   * sprite batches and nothing else, and it is the renderer's own published
-   * setter. At 1.35x the same measurement reads 0.272 — 108% of the ungraded
-   * separation — and it moves the frame statistic by 0.1 degrees of hue and
-   * 0.001 of saturation, because 94.57% of the frame is not a sprite. The lift
-   * is expressed as a MULTIPLE of whatever CHARACTER_EXPOSURE installed for the
-   * district, so that table stays the one place a district's number lives.
+   * The grade bought 15.7 degrees of hue and charged 42% of the floor/wallTop
+   * Michelson for it — 0.335 to 0.194, against the 0.180 `layer-audit` gates
+   * the three districts at — plus every dark value in the room: 5th-percentile
+   * frame luminance went 14.3 to 44.5, which is another way of saying the hub
+   * had no blacks left. The key light buys 101.0 degrees, costs 2% of floor
+   * luminance, and moves the Michelson the RIGHT way, 0.335 to 0.347.
+   *
+   * So `tintAmount` goes back to being assigned by nothing, and that IS the
+   * right state for it. An unassigned uniform costs a frame nothing; the trap-7
+   * defect was never that the grade was unused, it was that the HUB was
+   * unmeasured — which `tools/room-identity.mjs` now fixes for good, gated, in
+   * `npm run gates`. Anyone reaching for this knob again should reach for the
+   * light rig first and bring these two rows with them.
+   *
+   * WHICH HUE, and why the room the player relaxes in is green.
+   *
+   * The frame statistic the districts are quoted on (chapel 23.9 / foundry
+   * 213.6 / ossuary 262.2 degrees, tools/room-identity.mjs) has to clear 45
+   * degrees from all three, not just from the chapel: the hub is the room a run
+   * RETURNS to, from any district. That leaves exactly two windows on the wheel,
+   * 68.9-168.6 and 307.2-338.9. The warm half of the wheel is not one of them.
+   * The chapel owns amber outright and no amount of warmth can be far enough
+   * from it, which is the part of the brief the measurement refutes: warmth was
+   * never available as an identity, only as an accent.
+   *
+   * Inside 68.9-168.6 the game already speaks at 90 (the chapel's toxic pools,
+   * which are also the `--good` token) and across 144.9-162.5 (the verdigris
+   * ramp every ossuary enemy is painted from). A key at hue 130 lands the frame
+   * at 122.6: 98.7 from the chapel, 91.0 from the foundry, 139.6 from the
+   * ossuary, 32.6 from the toxic green and 22.3 from the verdigris. The two
+   * green collisions are between a broad, desaturated ROOM CAST and small,
+   * saturated MARKS — the same distinction the ossuary glyph already trades on
+   * against the wisp — and neither of those marks appears in the hub at all:
+   * this room has no hazards, no enemies and no wind-ups in it.
+   *
+   * The rose window (307-339) was measured too and is worth less on both axes:
+   * a key there lands the frame at saturation 0.17 against 0.32 here, because
+   * the chapel's stone is warm-neutral and a green key opens the channel spread
+   * a rose key closes. It also sits 21 degrees off HOSTILE.body.
+   *
+   * The key's LUMINANCE is held at the chapel key's 0.7069 exactly. The layer
+   * tints are computed in `SceneRenderer.loadRoom` from the chapel's numbers and
+   * cannot be recomputed from here, so a key that changed brightness would drag
+   * the floor out of `visual-metrics`' 0.10-0.24 band with nothing to
+   * compensate. Only the hue moves. `ambient` and `rimLight` are deliberately
+   * left as the chapel's: they are hue 312 and 347, so the fill and the
+   * counter-light stay faintly warm against a green key, and the room reads as
+   * two temperatures rather than as a monochrome wash.
+   *
+   * uEXPOSURE IS THE LIGHT-LEVEL LEVER AND IT IS NEARLY FREE. It multiplies
+   * `accumulateLights` for world geometry only — SpriteBatch shadows the uniform
+   * with its own — so it is the multiplicative brightness the airlight was
+   * pretending to be. Swept 1.0 -> 1.15 -> 1.30: frame p50 41.3 / 44.4 / 47.2
+   * and floor/wallTop Michelson 0.347 / 0.344 / 0.342. 1.15 puts the hub on its
+   * own rung of the value ladder, above district one's 40.1 and below the
+   * foundry's 46.6, for 0.003 of contrast.
+   *
+   * What it does cost is the PLAYER, and in the opposite direction to the rest
+   * of the game: `figure-ground` has him darker than the floor in all three
+   * districts, but in the hub he carries a lamp and stands by a fire and
+   * measures BRIGHTER than the ground he is on, so brightening the room closes
+   * the gap instead of opening it. Player/ground Michelson at exposure 1.15 runs
+   * 0.161 / 0.238 / 0.287 / 0.342 for character exposure 1.0 / 1.2 / 1.35 /
+   * 1.55, with zero player pixels at the 8-bit ceiling at any of them. 1.35
+   * lands 0.287, against 0.254 for the shipped grade and 0.239 for the bare
+   * chapel rig. That number drifts about 0.03 run to run because the idle
+   * animation changes which pixels the player owns; treat it as two figures.
    *
    * The vignette opens because a safe room should not be closing in on the
    * player, and because it is the one knob here that does almost nothing to the
-   * statistic: sweeping it from 0.30 to 0.90 under this grade moved p05 by 6.0
-   * and hue by 0.0. It is a composition decision, not a colour one.
+   * statistic: sweeping it from 0.30 to 0.90 moved p05 by 6.0 and hue by 0.0.
+   * It is a composition decision, not a colour one.
    */
+  /**
+   * Installs the hub's light rig over the one `setDistrict` just wrote.
+   *
+   * Called from `loadRoomVisuals`, once per room load, and never undone —
+   * because it does not have to be. `setDistrict` runs on EVERY room load and
+   * rewrites all four of these uniforms from the district palette, so walking
+   * out of the Lantern restores the chapel rig on the same line that loads the
+   * chapel. There is no state here to leak.
+   */
+  private applyHubRig(): void {
+    const u = this.scene.lights.uniforms;
+    // The 1.15 and the 1.008 are setDistrict's own gains, restated so this rig
+    // sits at the same level as the district rig it replaces rather than at an
+    // accidental one. 1.008 is chapel `ambientIntensity` 0.42 * 2.4.
+    u.uKeyColor.value.setHex(HUB_KEY).multiplyScalar(1.15);
+    u.uExposure.value = HUB_EXPOSURE;
+  }
+
   private applyHubLight(wallDt: number, dark: number): void {
-    const want = this.screen === 'hub' ? 1 : 0;
+    // Keyed on the ROOM rather than on the screen. The old form used
+    // `screen === 'hub'`, which meant opening the pause menu or the inventory
+    // in the Lantern faded the room's own treatment out from under a player who
+    // had not moved: the room did not change, so its light should not either.
+    const want = this.room?.kind === 'hub' ? 1 : 0;
     // Eased on a time constant rather than a rate, so the cross-fade lasts the
     // same wall-clock time whatever the frame rate is doing.
     this.hubLight += (want - this.hubLight) * Math.min(1, wallDt / HUB_LIGHT_TAU);
@@ -1668,8 +1755,6 @@ export class Game {
     const t = this.hubLight;
 
     this.pipeline.vignette = (0.5 + dark * 0.3) * (1 - t) + HUB_VIGNETTE * t;
-    this.pipeline.tintColor.setHex(HUB_GRADE_TINT);
-    this.pipeline.tintAmount = HUB_GRADE_AMOUNT * t;
     this.pipeline.bloomStrength = BLOOM_STRENGTH * (1 - t) + HUB_BLOOM * t;
     this.scene.setCharacterExposure(
       this.baseCharacterExposure * (1 + (HUB_CHARACTER_LIFT - 1) * t),
@@ -2588,31 +2673,45 @@ const HUB_STATION_COUNT = 5;
 const BLOOM_STRENGTH = 0.5;
 
 /**
- * The Last Lantern's grade. Every number here is argued on `applyHubLight`.
+ * The Last Lantern's key light. Every number here is argued on `applyHubLight`.
  *
- * The hex is a tallow-lamp yellow. It is not a district colour and it is not
- * trying to be: what the grade adds is a near-constant warm airlight, so the
- * hue this hex carries is the hue the whole room drifts toward. 0xffd24a lands
- * the hub at 37.2 degrees against district one's 18.6; the warmer candidates
- * that were measured alongside it (0xffb347, 0xff9a3c) buy more saturation and
- * less hue, and the hue is what the hub had none of.
+ * Hue 130, saturation 0.859, and a Rec.709 relative luminance of 0.7069 that is
+ * the chapel key's to four places — this is a pure rotation of `0xf8d6a3` and
+ * nothing else about the room's light level moves with it. It lands the hub at
+ * frame hue 122.6 against district one's 23.9, the foundry's 213.6 and the
+ * ossuary's 262.2, clearing all three by more than the 45 degrees the districts
+ * hold against each other.
+ *
+ * It is not a colour anyone would pick for a hearth, and that is the finding
+ * rather than an accident: the chapel owns the entire warm quadrant, so on this
+ * statistic warmth cannot separate the hub from the room it opens onto. What
+ * carries "somebody lives here" is the FIRE — the hearth, four lampstands and
+ * five station lamps, all of them amber point lights that this key does not
+ * touch — read against a cold room. A warm room with warm fires in it is one
+ * temperature; this is two.
  */
-const HUB_GRADE_TINT = 0xffd24a;
+const HUB_KEY = 0x73f489;
 /**
- * How much of it. Measured across 0.04 to 0.16: hue and saturation rise fast to
- * about 0.12 and then flatten, while the black lift keeps climbing linearly, so
- * this is the knee. At 0.16 the frame's 5th-percentile luminance reaches 51 of
- * 255 and the room has no dark values left in it at all.
+ * The Lantern's own exposure, on world geometry only.
+ *
+ * 1.15 puts the hub's frame median at 44.6 against district one's 40.1 and the
+ * foundry's 46.6 — its own rung between them — and costs 0.003 of the
+ * floor/wallTop Michelson, because this is a multiply and Michelson is
+ * scale-invariant.
  */
-const HUB_GRADE_AMOUNT = 0.12;
+const HUB_EXPOSURE = 1.15;
 /** Open, because the safe room is the one place that is not closing in. */
 const HUB_VIGNETTE = 0.34;
 /** Lamps in a lit room bloom; the same lamps in a dungeon corridor do not. */
 const HUB_BLOOM = 0.72;
 /**
- * Multiplier on the district's own CHARACTER_EXPOSURE while the hub grade is
- * up, to pay back the figure/ground the airlight costs. 1.35 measures 108% of
- * the ungraded player/ground Michelson; see `applyHubLight`.
+ * Multiplier on the district's own CHARACTER_EXPOSURE while the hub is up.
+ *
+ * The player is BRIGHTER than the hub floor, not darker as he is in all three
+ * districts, so HUB_EXPOSURE closes his separation instead of opening it. At
+ * exposure 1.15 the player/ground Michelson runs 0.161 / 0.238 / 0.287 / 0.342
+ * for 1.0 / 1.2 / 1.35 / 1.55; 1.35 lands 0.287 against 0.254 for the composite
+ * grade this replaces, with no player pixel at the 8-bit ceiling.
  */
 const HUB_CHARACTER_LIFT = 1.35;
 

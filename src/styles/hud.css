@@ -1025,10 +1025,25 @@
    inversion .cc-key carried one file section up: measured by
    tools/key-contrast.mjs, `Move` read 14.27:1 against the panel while the
    `WASD` it is telling you to press read 5.69:1 — the instruction nearly three
-   times the contrast of the thing the player has to do. The instruction stays
-   well clear of the 4.5:1 WCAG floor for text at --text-dim (5.69:1 measured on
-   this very plate, which is what that token reads here), so this reorders the
-   row without making anything hard to read. */
+   times the contrast of the thing the player has to do.
+
+   THE SENTENCE THAT USED TO FOLLOW WAS WRONG AND IS CORRECTED RATHER THAN
+   DELETED, because it is the sentence that justified the swap. It said the
+   instruction "stays well clear of the 4.5:1 WCAG floor for text at --text-dim
+   (5.69:1 measured on this very plate)". 5.69 was the reading of `WASD` while
+   `WASD` was the --text-dim element. Once the two colours were exchanged the
+   number belonged to `Move`, on a different box with a different plate under
+   it, and nobody re-measured. Measured now by tools/key-contrast.mjs on the
+   shipped build: `Move` reads 4.88:1 at 1920x1080 and 4.88:1 at 1366x768,
+   against `WASD` at 14.17 and 12.56. So the ordering the swap was for is
+   emphatic — the key is 2.9x the prose — and the instruction clears the WCAG
+   floor for normal text by 0.38, which is "clears it" and is not "well clear
+   of it". It is the lowest-contrast run of type in the HUD; the gauge labels
+   beside it read 10.56. Worth an owner's eye: the row is the game's only
+   onboarding, and the half of it that says what to DO is its quietest half.
+   Not changed here, because key-contrast gates the ORDERING and the ordering
+   is correct, and picking a new ink for one element on a hunch is the kind of
+   change this project asks for a number before making. */
 .cc-tut-text {
   font-size: var(--type-1);
   letter-spacing: 0;

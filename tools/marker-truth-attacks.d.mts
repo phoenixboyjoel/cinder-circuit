@@ -15,7 +15,7 @@ export interface Attack {
   /** `'boss'`, or an enemy id to spawn as the attack's owner. */
   owner: string;
   /** Which driver puts the brain into this wind-up. */
-  drive: 'counter' | 'saint' | 'spitter';
+  drive: 'counter' | 'saint' | 'spitter' | 'guard';
   /** Pattern index, for a boss that picks its pattern off `counter`. */
   pattern: number;
   /**
@@ -41,6 +41,14 @@ export interface Attack {
     | { kind: 'axial'; sMin: number; sMax: number; ds: number; uMax: number; du: number };
   /** Extra seconds to run after the attack ends, for projectiles in flight. */
   settle?: number;
+  /**
+   * Where the reference player stands while the wind-up is declared, when the
+   * default 5.0 cannot make this driver's entry condition fire. The Spitter
+   * refuses to commit outside its band; the Brass Guard refuses to commit
+   * outside GUARD_ENGAGE, and dropped inside it commits before it has finished
+   * turning.
+   */
+  refDist?: number;
   /** Radius past which a half-arc reading is geometry rather than muzzle spread. */
   farField?: number;
   /** Radial band the wedge-fill statistic is read in. */
