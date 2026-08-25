@@ -1514,6 +1514,10 @@ export class World {
    * So the shape is declared with the radius, by choosing the call. There is
    * deliberately no `warnRing` any more: an ambiguous name is what let nine
    * sites disagree in the first place.
+   *
+   * FIVE shapes now, not four. The Hollow Sun's Shadow Line is a CAPSULE, and
+   * it was the one attack in the game that declared nothing at all - see
+   * `warnLine`.
    */
   warnDisc(e: Enemy, radius: number, color: number, life: number): void {
     this.declareWarn(e, 'disc', radius, 0, 0, color, life);
@@ -1580,19 +1584,53 @@ export class World {
     this.declareWarn(e, 'cone', radius, 0, halfArc, color, life);
   }
 
+  /**
+   * A CAPSULE: `halfWidth` either side of a segment `length` units long, run
+   * from the enemy along `vecX/vecY`.
+   *
+   * The fifth shape, and the one nothing in this project knew existed. The
+   * Hollow Sun's Shadow Line is a 24-damage beam 18 units long whose damage
+   * check is `distToSegment(p.x, p.y, e.x, e.y, e.x + e.vecX * HS_BEAM_LEN,
+   * e.y + e.vecY * HS_BEAM_LEN) <= HS_BEAM_WIDTH + p.radius`. No radius
+   * describes that, so it was never declared, so `tests/telegraph.test.ts`
+   * never scanned it and `telegraph-contrast` never measured it: the whole
+   * apparatus that makes every other marker in the game honest could not see
+   * the single hardest-hitting attack in it.
+   *
+   * What it had instead was `drawLine(..., 0.12, 0.22)`, a chain of ground
+   * sparks whose width was a literal at the call site with no relationship to
+   * HS_BEAM_WIDTH at all. HS_BEAM_WIDTH is 0.55 and the player's radius is
+   * 0.34, so the lethal band is 1.78 units across and the mark was 0.22 -
+   * 12.4% of it. Both numbers now come from here.
+   *
+   * `vecX/vecY` rather than an angle argument, for the same reason `warnCone`
+   * reads `facing`: the beam tracks the player for the first 71% of its
+   * wind-up and then LOCKS, and its own design note calls that lock the
+   * fairness. A direction copied at declaration would draw the beam somewhere
+   * it is no longer going to fire.
+   */
+  warnLine(e: Enemy, length: number, halfWidth: number, color: number, life: number): void {
+    this.declareWarn(e, 'line', length, 0, 0, color, life, undefined, undefined, halfWidth);
+  }
+
   private declareWarn(
     e: Enemy, shape: TelegraphShape, radius: number, inner: number, arc: number,
-    color: number, life: number, atX?: number, atY?: number,
+    color: number, life: number, atX?: number, atY?: number, width = 0,
   ): void {
     e.telegraphShape = shape;
     e.telegraphRadius = radius;
     e.telegraphInner = inner;
     e.telegraphArc = arc;
+    e.telegraphWidth = width;
     e.telegraphAnchored = atX !== undefined && atY !== undefined;
     e.telegraphX = atX ?? e.x;
     e.telegraphY = atY ?? e.y;
-    // The one-shot flare goes where the marker goes, not where the enemy is.
-    this.spawnRing(e.telegraphX, e.telegraphY, radius, color, life);
+    // The one-shot flare goes where the marker goes, not where the enemy is -
+    // and at the size of the thing it is flaring. A ring of the BEAM'S LENGTH
+    // would be an 18-unit circle around a boss in a 26x18 arena, a full-screen
+    // wash announcing an attack 1.1 units wide; a line flares at its own
+    // half-width, which is where the beam leaves from.
+    this.spawnRing(e.telegraphX, e.telegraphY, shape === 'line' ? width : radius, color, life);
   }
 
   /**

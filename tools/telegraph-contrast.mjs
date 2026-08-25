@@ -326,8 +326,15 @@ async function sample(marker, progress) {
     const anchor = m.anchor === 'arena'
       ? { atX: room.width / 2, atY: room.height / 2 }
       : {};
+    // A line is aimed along +x. `facing` reaches `vecX/vecY` for that shape,
+    // which is the pair its damage check reads, and +x is chosen so the rails
+    // run across the frame's LONG axis: this camera puts 96px on a world unit
+    // horizontally and 77.7 vertically, so a beam pointed along x has the most
+    // of itself on screen and the two rails are separated by the axis that
+    // foreshortens.
     const held = api.holdTelegraph(m.r, t, {
-      shape: m.shape, inner: m.inner, arc: m.arc, facing: coneFacing, index, ...anchor,
+      shape: m.shape, inner: m.inner, arc: m.arc, width: m.width,
+      facing: m.shape === 'line' ? 0 : coneFacing, index, ...anchor,
     });
     if (!held) return { error: 'no enemy in the room to hold a wind-up' };
     const owner = index !== undefined
@@ -404,7 +411,22 @@ async function sample(marker, progress) {
     // Per-direction best contrast on the boundary. 1-degree bins about the
     // enemy, in WORLD angles, so a cone's bins can be compared with the
     // `facing` its damage check reads.
-    const BINS = 360;
+    //
+    // EXCEPT FOR A LINE, whose boundary is not a circle and cannot be binned
+    // by angle at all. The Shadow Line's rails sit 0.55 units either side of
+    // an 18-unit axis: at the far end one degree about the Sun is 0.31 units,
+    // so a whole rail falls inside two angular bins and 178 of the 180
+    // directions the marker is judged in contain no marker at all. A capsule
+    // is binned in its OWN frame — `s` along the axis, `u` across it — with
+    // one bin per axial step per SIDE, because a rail missing on the far side
+    // is a direction the player cannot read exactly as a missing arc is.
+    const isLine = m.shape === 'line';
+    const alen = Math.hypot(owner.vecX, owner.vecY) || 1;
+    const ax = isLine ? owner.vecX / alen : 1;
+    const ay = isLine ? owner.vecY / alen : 0;
+    const AXIAL = 180;
+    const binLen = m.r / AXIAL;
+    const BINS = isLine ? AXIAL * 2 : 360;
     const best = new Float64Array(BINS);
     const innerBest = m.inner ? new Float64Array(BINS) : null;
     // The band the boundary STROKE occupies, READ OFF THE ART rather than
@@ -418,6 +440,12 @@ async function sample(marker, progress) {
     const stroke = api.ringStroke();
     const bandLo = 1 - (stroke.core + stroke.rim) / (stroke.cell / 2);
     const bandHi = 1.12;
+    // A line's rails are not drawn from `fx_ring`, so the fraction above does
+    // not describe them. They are `fx_telegraph_dash` quads of `stroke.dash`
+    // world units laid along the axis at +/- the declared half-width, so the
+    // band is ABSOLUTE and comes from the renderer's own constant. Half the
+    // stroke plus the antialiased texel outside it.
+    const railBand = stroke.dash * 0.5 + 0.06;
 
     for (let i = 0, p = 0; i < withMarker.length; i += 4, p++) {
       if (withMarker[i] === without[i] && withMarker[i + 1] === without[i + 1]
@@ -436,11 +464,25 @@ async function sample(marker, progress) {
 
       const wdx = (x - cx) / sx;
       const wdy = (y - cy) / sy;
+      const c = wcag(mk, fl);
+      if (isLine) {
+        // The marker's own frame. `cross` is what a line's extent MEANS: the
+        // rails are the boundary and the axis runs off the frame by design,
+        // so the number `ofDeclared` scores is the drawn half-width.
+        const s = wdx * ax + wdy * ay;
+        const u = -wdx * ay + wdy * ax;
+        markRadius.push(Math.abs(u));
+        const i = Math.floor(s / binLen);
+        if (i >= 0 && i < AXIAL && Math.abs(Math.abs(u) - m.width) <= railBand) {
+          const b = i * 2 + (u >= 0 ? 0 : 1);
+          if (c > best[b]) best[b] = c;
+        }
+        continue;
+      }
       const rad = Math.hypot(wdx, wdy);
       markRadius.push(rad);
       const bin = ((Math.atan2(wdy, wdx) * BINS) / (Math.PI * 2) + BINS + 0.5) | 0;
       const b = bin % BINS;
-      const c = wcag(mk, fl);
       if (rad >= m.r * bandLo && rad <= m.r * bandHi && c > best[b]) best[b] = c;
       if (innerBest && rad >= m.inner * bandLo && rad <= m.inner * bandHi
         && c > innerBest[b]) innerBest[b] = c;
@@ -459,6 +501,33 @@ async function sample(marker, progress) {
      */
     const required = (radius, arc) => {
       const out = [];
+      if (isLine) {
+        // A capsule's boundary is two rails and an end cap. Each (axial step,
+        // side) pair is one direction, and it is required exactly when the
+        // rail point is inside the frame and not behind the owner's own
+        // sprite — the same two exemptions the circular case gets, for the
+        // same two reasons. The beam runs 18 units through a frame 20 units
+        // wide, so most of its far half is legitimately off screen and is not
+        // counted against it; what IS counted is every step of it the camera
+        // is showing.
+        for (let b = 0; b < BINS; b++) {
+          const i = b >> 1;
+          const u = (b & 1 ? -1 : 1) * radius;
+          let ok = false;
+          for (let k = 0; k <= 4 && !ok; k++) {
+            const s = (i + k / 4) * binLen;
+            const wx = ax * s - ay * u;
+            const wy = ay * s + ax * u;
+            const x = Math.round(cx + wx * sx);
+            const y = Math.round(cy + wy * sy);
+            if (x < 2 || y < 2 || x >= W - 2 || y >= H - 2) continue;
+            if (bodyMask[(H - 1 - y) * W + x]) continue;
+            ok = true;
+          }
+          if (ok) out.push(b);
+        }
+        return out;
+      }
       for (let b = 0; b < BINS; b++) {
         const a = (b / BINS) * Math.PI * 2;
         if (arc) {
@@ -573,7 +642,13 @@ async function sample(marker, progress) {
     // of a number the source owns is the failure this project has now paid for
     // three times; `api.telegraphClosingRadius` is the same answer as
     // `api.ringStroke`.
-    const closingR = api.telegraphClosingRadius(m.r, t);
+    // A line closes its RAILS rather than a ring, so the rule is applied to
+    // the half-width. Applying it to the length would score the drawn extent
+    // against a crossbar 20 units from the Sun, in a frame 10 units wide at
+    // the half — a number nothing draws and nobody could see, which is the
+    // same failure this line already had once when it carried its own copy of
+    // the uncapped closing rule.
+    const closingR = api.telegraphClosingRadius(m.shape === 'line' ? m.width : m.r, t);
 
     return {
       pixels: n,
@@ -582,6 +657,7 @@ async function sample(marker, progress) {
       // three variants are covered. A cone has no closing ring.
       variant: (() => {
         if (m.shape === 'cone') return 'arc';
+        if (m.shape === 'line') return 'rails';
         return closingR < 1.2 ? 'small' : closingR < 4 ? 'mid' : 'large';
       })(),
       // The radius the outermost element of the marker is meant to reach. A
@@ -601,6 +677,20 @@ async function sample(marker, progress) {
       // only if it moved its own floor pixel by at least a third of what the
       // marker's stroke moves the median one, which is the difference between
       // the mark and the light it throws.
+      // A CENTRED stroke is measured at its centre, not at its outer edge.
+      //
+      // `fx_ring`'s ink was re-authored so that it ENDS at the boundary — that
+      // was the fix that took every marker in the game off 0.47 of its
+      // declared radius — so for a disc, an annulus and an edge the outermost
+      // lit pixel is the boundary and no correction applies. A cone's arc and
+      // a line's rails are not that texture: they are `fx_telegraph_dash`
+      // quads `stroke.dash` units thick laid ON the boundary, so their ink
+      // runs half a stroke past it either side.
+      //
+      // Left uncorrected that is 2% on a cone closing at 4.84 units and 17% on
+      // a line whose boundary is a 0.55-unit half-width — the same absolute
+      // 0.1 units, read against a ratio, failing the small shape for being
+      // small. The correction is `stroke.dash`, read from the renderer.
       markerRadius: (() => {
         const ink = at(sorted(markLum), 0.9) - at(fs, 0.5);
         const cut = Math.max(0.02, ink * 0.33);
@@ -608,7 +698,9 @@ async function sample(marker, progress) {
         for (let k = 0; k < markLum.length; k++) {
           if (Math.abs(markLum[k] - floorLum[k]) >= cut) kept.push(markRadius[k]);
         }
-        return kept.length ? at(sorted(kept), 0.999) : 0;
+        if (!kept.length) return 0;
+        const centred = m.shape === 'cone' || m.shape === 'line' ? stroke.dash * 0.5 : 0;
+        return Math.max(0, at(sorted(kept), 0.999) - centred);
       })(),
       offGridWith: offGridOver(withMarker),
       offGridWithout: offGridOver(without),
@@ -619,7 +711,7 @@ async function sample(marker, progress) {
       markerByteMean: markByteSum / n,
       floorByteMean: floorByteSum / n,
       rgb: [Math.round(rSum / n), Math.round(gSum / n), Math.round(bSum / n)],
-      boundary: boundaryStats(best, m.r, m.arc),
+      boundary: boundaryStats(best, isLine ? m.width : m.r, m.arc),
       innerBoundary: innerBest ? boundaryStats(innerBest, m.inner, 0) : null,
     };
   }, {
@@ -673,7 +765,10 @@ for (const district of Object.keys(MARKERS)) {
         offGrid: s.offGridWith,
         offGridBase: s.offGridWithout,
         markerR: +s.markerRadius.toFixed(2),
-        declaredR: m.r,
+        // For a line this is the HALF-WIDTH, because that is what its
+        // boundary is: `markerR` above measures the drawn distance of the
+        // rails from the axis and the length runs off the frame by design.
+        declaredR: m.shape === 'line' ? m.width : m.r,
         expectedR: +s.expectedRadius.toFixed(2),
         ofDeclared: +(s.markerRadius / s.expectedRadius).toFixed(2),
         source: m.from,

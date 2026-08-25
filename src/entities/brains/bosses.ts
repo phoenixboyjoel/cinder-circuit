@@ -375,6 +375,8 @@ const BW_REPO_P2 = 0.55;
 // Hammer Toll.
 const BW_SLAM_RADIUS = 3.3;
 const BW_SLAM_ARC = 1.15;
+/** Fraction of the slam's wind-up after which its aim stops tracking. */
+const BW_SLAM_LOCK = 0.5;
 const BW_SLAM_DAMAGE = 18;
 const BW_WAVE_COUNT = 3;
 const BW_WAVE_STEP_P1 = 0.45;
@@ -503,7 +505,19 @@ function bwRunTelegraph(e: Enemy, w: World, dt: number): void {
       if (showMarker) {
         // An EDGE: the bullets are emitted ON this circle and travel outward,
         // so the middle is not a kill zone and the marker must not fill it.
-        w.warnEdge(e, BW_RING_R1, HAZARD.warn, 0.2);
+        //
+        // BW_RING_R0, not BW_RING_R1, and the difference was a lie of 1.1
+        // units. `warnEdge`'s contract says in as many words that the danger
+        // is ON the circle and the middle is safe — and in phase 1 there is
+        // only ONE ring, `gappedRing(..., BW_RING_R0, ...)` at 1.5, so
+        // everything from 1.5 outward is swept while the marker drew its
+        // "safe" boundary at 2.6. Measured by tools/marker-truth.mjs: the
+        // attack damages a standable player as close in as 1.5 units, against
+        // a marker that claimed nothing inside 2.6 could be touched. Phase 2
+        // adds a second ring at BW_RING_R1, but that does not move the inner
+        // edge; the bullets still start at R0 and the ground the middle claims
+        // to be is still the disc inside it.
+        w.warnEdge(e, BW_RING_R0, HAZARD.warn, 0.2);
         // Show where the wedge is before a single bullet exists.
         drawLine(w, e.x, e.y, e.x + Math.cos(bwWedge) * 6.5, e.y + Math.sin(bwWedge) * 6.5,
           HAZARD.warn, 0.2, 0.3);
@@ -689,7 +703,30 @@ export const bellWardenBrain: EnemyBrain = {
   update(e: Enemy, w: World, dt: number): void {
     e.phaseJustChanged = false;
     const p = w.player;
-    e.faceToward(p.x, p.y);
+    // The hammer's aim LOCKS half way through its wind-up, and without that
+    // the cone marker is a lie.
+    //
+    // `faceToward` snaps — it is a bare `atan2`, not a turn rate — and
+    // `bwFireSlam` resolves `|angleDelta(atan2(p.y - e.y, p.x - e.x),
+    // e.facing)| <= BW_SLAM_ARC` in the SAME update this line runs in, off the
+    // same two positions. The two angles were therefore identically equal and
+    // the angular test could never fail: the slam damaged a full DISC of
+    // BW_SLAM_RADIUS + p.radius while its marker claimed a 1.15-rad sector,
+    // 36.6% of it. Measured by tools/marker-truth.mjs before this line
+    // existed: 120 damaging grid points, in all 360 degrees, of which 73 were
+    // outside the marked cone, the worst 3.4 units outside it — the exact
+    // inverse of critic pass 14's defect A, which was the same marker
+    // claiming ground the attack could not reach.
+    //
+    // Locking at half the wind-up rather than at the start is the rule the
+    // rest of the game already uses for an aimed attack: the Spitter tracks to
+    // 55% and the Hollow Sun's beam to 71%, and both then commit. The Warden
+    // keeps the tracking half, which is what makes it a threat, and gives up
+    // the half in which the marker is supposed to be actionable.
+    if (!(e.state === 'telegraph' && e.counter % 4 === 0
+      && e.stateTime >= bwTelegraph(e) * BW_SLAM_LOCK)) {
+      e.faceToward(p.x, p.y);
+    }
 
     if (e.lockout > 0) { runLockout(e, w, dt); return; }
     if (e.state !== 'spawn' && checkPhase(e, w, 'bell_warden')) return;
@@ -1546,8 +1583,23 @@ function hsRunTelegraph(e: Enemy, w: World, dt: number): void {
       w.audio.play('boss_laser', VOL);
     }
     if (showMarker) {
+      // A LINE, and it is the fifth shape: `hsRunAttack` resolves
+      // `distToSegment(p.x, p.y, e.x, e.y, e.x + vecX * HS_BEAM_LEN, ...) <=
+      // HS_BEAM_WIDTH + p.radius`, which is a capsule and which no radius can
+      // describe. Declaring it is what puts the beam inside the same
+      // apparatus as every other wind-up in the game: `telegraph-contrast`
+      // measures the rails, `tests/telegraph.test.ts` scans the numbers, and
+      // `tools/marker-truth.mjs` fires the beam and checks that the band it
+      // damages is the band it drew.
+      w.warnLine(e, HS_BEAM_LEN, HS_BEAM_WIDTH, locked ? HAZARD.active : HAZARD.warn, 0.14);
+      // The spark chain stays, because it is what the beam LOOKS like and it
+      // is what makes the lock read as a change rather than as a brightening.
+      // Its width is no longer a literal: it is a stated fraction of the
+      // declared half-width, so there is one number and the centre line can
+      // never drift away from the rails drawn either side of it.
       drawLine(w, e.x, e.y, e.x + e.vecX * HS_BEAM_LEN, e.y + e.vecY * HS_BEAM_LEN,
-        locked ? HAZARD.active : HAZARD.warn, locked ? 0.14 : 0.12, locked ? 0.4 : 0.22);
+        locked ? HAZARD.active : HAZARD.warn, locked ? 0.14 : 0.12,
+        HS_BEAM_WIDTH * (locked ? 0.7 : 0.4));
     }
   } else if (showMarker) {
     if (idx === 0) {

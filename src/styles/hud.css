@@ -731,19 +731,40 @@
    it is the thing translateX(-50%) halves. `min()` normally resolves to the
    264-texel term, but a squarish viewport (800x800, say) does select 54vw, and
    0.54 of a viewport width is not a texel either. */
+/* AND IT IS NOW TWO ROWS AGAINST THE TOP EDGE, not four rows hung into the
+   arena. See HUD.ts buildBoss for the numbers: the four-row column was 56
+   texels tall and covered 35.2% of the Hollow Sun on the average of its own
+   fight, 86.5% at the worst sample, measured by tools/hud-occlusion.mjs.
+   `top: 0` rather than 7 texels of pad, because the pad buys nothing here — the
+   plate is centred between the two corner clusters, which start at the pad
+   themselves, and every texel of it is over the arena. Measured on the same
+   tool's counterfactuals, moving a 56px plate from y=21 to y=0 took the chapel
+   from 0.2%/2.8% to 0.0%/0.2% and the foundry from 0.4%/4.7% to 0.1%/1.5%.
+   WIDTH IS NOT THE LEVER AND WAS MEASURED NOT TO BE: scored against the same
+   boss masks, a plate at 70% and at 60% of this width returned EXACTLY the same
+   coverage as the full-width one on all 36 rows, because all three bosses sit
+   inside the middle 60% of it. 304 texels rather than 264 is what the folded
+   head row needs and it was measured, not estimated: at 280 the worst pair in
+   the game — `THE BELL WARDEN` beside `KEEPER OF THE RUST CHAPEL`, 40 glyphs at
+   a 7-texel tracked advance — overran the content box and the two ran together
+   with no gap at all, which is pass-14's defect 8 reintroduced. 304 leaves 296
+   texels of content against 280 of glyph and the row's own 4-texel gap. It
+   stays clear of both corner clusters, which end at 130 texels and start at 510
+   of the 640-texel box, so the plate spans 168..472 with 38 texels to spare on
+   each side. */
 .cc-boss {
   position: absolute;
   left: 50%;
   left: round(down, 50%, var(--px));
-  top: calc(var(--px) * 7);
+  top: 0;
   transform: translateX(-50%);
-  width: min(54vw, calc(var(--px) * 264));
-  width: round(down, min(54vw, calc(var(--px) * 264)), calc(var(--px) * 2));
+  width: min(72vw, calc(var(--px) * 304));
+  width: round(down, min(72vw, calc(var(--px) * 304)), calc(var(--px) * 2));
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   gap: calc(var(--px) * 1);
-  padding: calc(var(--px) * 3) calc(var(--px) * 5) calc(var(--px) * 4);
+  padding: calc(var(--px) * 1) calc(var(--px) * 4);
   background:
     repeating-linear-gradient(0deg,
       rgba(0, 0, 0, 0.24) 0 var(--px),
@@ -755,26 +776,50 @@
   border-bottom: var(--px) solid rgba(0, 0, 0, 0.8);
 }
 
+/* The two rows. `line-height: 1` and not the root's 1.5: --type-1 is 8 texels,
+   so 1.5 is 12 and 1.0 is 8 — both whole texels, and this plate is paying for
+   every one of them in arena it covers. Four texels of leading per text row is
+   two rows' worth of nothing over a boss.
+   `baseline`, so the name and the epithet sit on one line however their cases
+   differ, and `space-between` so the epithet ends flush with the plate's right
+   edge instead of floating after whatever length the name happened to be. */
+.cc-boss-head,
+.cc-boss-bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(var(--px) * 4);
+  line-height: 1;
+}
+
+.cc-boss-bar { align-items: center; }
+
 .cc-boss-name {
   font-size: var(--type-1);
-  letter-spacing: var(--track-2);
+  /* --track-1, not --track-2. The name and the epithet share a row now, and at
+     0.25em the pair overran the plate by 30 texels in the worst case (`THE
+     FURNACE SAINT` + `KEEPER OF THE RUST CHAPEL`). */
+  letter-spacing: var(--track-1);
   text-transform: uppercase;
+  white-space: nowrap;
   color: var(--text);
 }
 
 .cc-boss-title {
   font-size: var(--type-1);
-  letter-spacing: var(--track-2);
+  letter-spacing: var(--track-1);
   text-transform: uppercase;
+  white-space: nowrap;
   color: var(--hostile);
   opacity: 0.85;
 }
 
 .cc-boss-track {
   position: relative;
-  width: 100%;
+  /* Was 100% of a column; it is a flex row now and the phase readout sits at
+     the end of it, so the track takes what is left. */
+  flex: 1 1 auto;
   height: calc(var(--px) * 6);
-  margin-top: calc(var(--px) * 1);
 }
 
 .cc-boss-fill {
@@ -805,11 +850,12 @@
 }
 
 .cc-boss-phase {
+  flex: 0 0 auto;
   font-size: var(--type-1);
-  letter-spacing: var(--track-2);
+  letter-spacing: var(--track-1);
   text-transform: uppercase;
+  white-space: nowrap;
   color: var(--text-dim);
-  margin-top: calc(var(--px) * 1);
 }
 
 .cc-hud:not([data-flash='off']) .cc-boss[data-flash='1'] .cc-boss-track {
@@ -975,10 +1021,18 @@
    item is min-content, so this column can never be squeezed narrower than its
    longest word — `alt-fire`, 8 characters, 48 texels — which is what keeps the
    row from overflowing however the two columns divide. */
+/* --text-dim, not --text, and the KEY beside it is --text now. The same
+   inversion .cc-key carried one file section up: measured by
+   tools/key-contrast.mjs, `Move` read 14.27:1 against the panel while the
+   `WASD` it is telling you to press read 5.69:1 — the instruction nearly three
+   times the contrast of the thing the player has to do. The instruction stays
+   well clear of the 4.5:1 WCAG floor for text at --text-dim (5.69:1 measured on
+   this very plate, which is what that token reads here), so this reorders the
+   row without making anything hard to read. */
 .cc-tut-text {
   font-size: var(--type-1);
   letter-spacing: 0;
-  color: var(--text);
+  color: var(--text-dim);
 }
 
 /* THE KEY IS ONE UNIT AND IT BELONGS ON THE FIRST LINE.
@@ -1005,7 +1059,8 @@
   font-size: var(--type-1);
   letter-spacing: var(--track-1);
   text-transform: uppercase;
-  color: var(--text-dim);
+  /* See .cc-tut-text: this is the key, so it is the louder of the two. */
+  color: var(--text);
 }
 
 /* --------------------------------------------------------- interact prompt */
@@ -1134,7 +1189,19 @@
   color: var(--text-dim);
 }
 .cc-gauge-value { font-size: var(--type-1); color: var(--text); }
-.cc-key { font-size: var(--type-1); letter-spacing: var(--track-1); color: var(--text-faint); }
+
+/* THE KEY IS THE SUBJECT OF THE ROW AND IT MAY NOT BE THE QUIETEST THING IN IT.
+   This was --text-faint, beside a label that is --text-dim at rest and the
+   gauge's own ready colour when the meter is charged. Measured by
+   tools/key-contrast.mjs on the shipped build at 1920x1080: `SPC` read 2.93:1
+   against the plate it stands on while the word `dash` beside it read 10.56:1,
+   and `Q` read 2.95:1 against `relic` at 10.75:1 — the key at 27% of the
+   contrast of the prose that names it, and under the 4.5:1 WCAG floor for text
+   in both cases. The row exists to teach a binding.
+   --text and not a new value: .cc-key carries `filter: var(--crisp)` (see the
+   crisping set above), and --text is the one ink in this file whose channels
+   are known to survive the threshold's colour round trip. */
+.cc-key { font-size: var(--type-1); letter-spacing: var(--track-1); color: var(--text); }
 
 /* Dash - reads as four charge blocks cut into the track. One texel of divider,
    over a track whose width is a multiple of four texels; see .cc-hp-track. */

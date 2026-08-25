@@ -54,6 +54,51 @@
   align-self: center;
 }
 
+/* --- the empty state a whole column can stand in ------------------------- */
+
+/* base.css's `.cc-empty` is one faint line, which is right for a list a few
+   rows tall and wrong for a fixed grid track. Measured at 1920x1080 on a fresh
+   run, the LOADOUT's SIGILS column is 604x714px and held a heading, a rule and
+   nothing else; SYNERGIES held a heading and nothing else. A player's first
+   loadout screen was mostly bare plate.
+
+   (It was not even printing `.cc-empty`. `NO SIGILS TAKEN YET` and
+   `NO SYNERGIES ACTIVE` were both authored, both reachable, and neither had
+   ever reached the DOM — see `cardSignature` in Menus.ts for why.)
+
+   A plate, because the column is a plate's worth of area and a state has to
+   occupy what it is the state of. `--plate-sunk` is a solid translucent fill
+   and `--edge-opaque` is pre-composited, so neither is dithered by Skia the way
+   a translucent gradient or a translucent hairline is. The 2-texel left edge is
+   `.cc-wep` and `.cc-syn`'s language, so an empty column reads as the same kind
+   of object as a full one. No `--crisp` on the box: the threshold is on alpha
+   and would snap this fill to opaque; it goes on the two text children only. */
+.cc-void {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--plate-sunk);
+  border: var(--line) solid var(--edge-opaque);
+  border-left-width: calc(var(--px) * 2);
+}
+
+.cc-void__head {
+  margin: 0;
+  font-size: var(--type-2);
+  letter-spacing: var(--track-1);
+  color: var(--ink-dim);
+  filter: var(--crisp);
+}
+
+.cc-void__body {
+  margin: 0;
+  font-size: var(--type-1);
+  line-height: var(--leading-prose);
+  color: var(--ink-faint);
+  filter: var(--crisp);
+}
+
 /* --- the title's language, carried into the plate ------------------------ */
 
 /* Chamfered corners, from the logotype's letterforms.
@@ -746,13 +791,57 @@
    having slack, which the old CSS-pixel modal ladder guaranteed at every
    resolution above 1366x768: Swap weapon█F / Mouse Wheel at 1920x1080, and
    fourteen of the sixteen gamepad rows at 2560x1440. */
+/* SOLID, not dotted, and the reason is not taste.
+   ------------------------------------------------
+   `dotted` was drawing three full-plate-width rules THROUGH the binding rows at
+   3840x2160 — one across the middle of `Menu move`, one on the baseline of
+   `Relic` — and it took a colour-tagging pass to find out that none of the ink
+   in them was this border's. Measured on the shipped build at 3840x2160, at
+   x=1700 and x=2600 inside the plate:
+
+     baseline                        bands at y 638-643, 1180-1185, 1722-1727
+     .cc-ref__row border-bottom: 0   none
+     .cc-ref__row style: solid       none
+     .cc-ref__row style: dashed      none
+     .cc-ref__row border RED         bands STILL rgb(161,145,123); the row's own
+                                     borders appear separately, in red, at every
+                                     row pitch, exactly where they belong
+     .cc-port__edge display: none    none
+     --edge-hi: red                  none
+
+   rgb(161,145,123) is `--edge-hi` — rgba(255,231,188,0.60) — composited over the
+   plate body: 0.6*255 + 0.4*19 = 160.6. That is the PLATE'S OWN TOP BORDER
+   colour, repainted at a fixed 542px pitch from the plate's top edge, over the
+   plate's border and its inset shadows. So the bands are a raster artefact, not
+   a box: `dotted` here is only what triggers it.
+
+   And it is an artefact of THE CAPTURE RIG, which is worth stating plainly
+   because the critic pass read it as a layout fault. Same page, same build,
+   same viewport, four launch configurations:
+
+     --use-gl=angle --use-angle=swiftshader ...      bands present
+     the same flags plus --disable-lcd-text          none
+     Playwright's default Chromium args              none
+     --disable-gpu                                   none
+
+   It also does not appear below 2560x1440 at all. So the trigger is subpixel
+   text antialiasing on the composited scroller under SwiftShader, and the three
+   `pixel-grid` viewports could never have caught it — that tool samples 1366x768
+   and 1920x1080 only.
+
+   The border is solid anyway, at two thirds the alpha, because a `dotted` border
+   at `--line` is drawn as ROUND dots whose diameter is the border width: at
+   --px 6 that is a 6px circle on a 6px pitch, the only round shape in the menu
+   layer, and a circle is not something this game's grid can express. A solid
+   one-texel rule at 0.10 covers the whole width at the weight the dots covered
+   half of it, and it measures as one horizontal run rather than as a hundred. */
 .cc-ref__row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: var(--label-gap);
   padding: var(--px) 0;
-  border-bottom: var(--line) dotted rgba(196, 176, 138, 0.14);
+  border-bottom: var(--line) solid rgba(196, 176, 138, 0.10);
 }
 
 .cc-ref__action {
@@ -1561,10 +1650,47 @@
 
    They are now two lines in one plate on one rail, at one size and one case,
    and the only difference left between them is colour and the word HELD. */
+/* The rail on this box is NOT `--fam`, and that is the fourth restatement of
+ * the family it takes off the card.
+ *
+ * `--fam` already owns `.cc-card__rail` (2 texels, the card's full height), the
+ * icon tint and the inset top wash. This box added a fifth-to-a-card 2-texel
+ * bar of the same hue eight texels inside the first one. Counted at 1920x1080
+ * by classifying every pixel of a card's box to its nearest named channel:
+ *
+ *   card              rarity ink   family ink   accent (selection) ink
+ *   rare/void            2328         4218          1064
+ *   epic/ember  FOCUS    2193         4146         13188
+ *   rare/iron            2328         4434          1064
+ *
+ * So the critic pass's reading — "the loudest frame on screen is a rarity, not
+ * the selection" — is refuted by the count: the selected card spends 13,188px
+ * of `--accent` against 2,193 of rarity on the same card and 4,146 of family,
+ * a 6.0x margin over the rarity edge. Selection is not the problem.
+ *
+ * What IS true, and is what a reader actually sees as "cyan twice", is that
+ * rarity and family are drawn in colours the palette does not keep apart, on
+ * geometry that touches. Sum |dRGB| between the two channels on one card:
+ *
+ *   rare  #6fb6e8  vs static #59d1f0   57      <- the cyan pair
+ *   epic  #b98cf0  vs void   #b078f5   34      <- worse, and unreported
+ *   rare  #6fb6e8  vs iron   #c8ccd8  127
+ *   epic  #b98cf0  vs ember  #ff8a3c  252
+ *
+ * 34 and 57 against a 127-252 spread for the pairs that read apart. Taking the
+ * hue off this box removes the family's largest interior mark and leaves one
+ * family bar per card instead of two — the collision then has to be read across
+ * the whole card rather than across eight texels. Fixing it properly means
+ * moving a rarity token or a family token so no pair sits under about 100, and
+ * both ladders live outside this file: NEEDS OWNER, `--rar-*` in base.css and
+ * `CARD_COLOR` in the palette.
+ *
+ * `--edge-opaque` rather than a translucent edge, for the same reason
+ * `.cc-void` uses it: pre-composited, so Skia has no alpha to dither. */
 .cc-card__stat {
   padding: var(--space-2);
   background: var(--plate-sunk);
-  border-left: calc(var(--px) * 2) solid var(--fam);
+  border-left: calc(var(--px) * 2) solid var(--edge-opaque);
   display: flex;
   flex-direction: column;
   gap: var(--space-1);

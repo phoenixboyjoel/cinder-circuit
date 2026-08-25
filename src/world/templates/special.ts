@@ -15,6 +15,45 @@
  *   `s` enemy spawn   `L` light anchor   `P` player entry   `D` door opening
  */
 import type { RoomTemplate } from '../../game/types.ts';
+import type { NpcDecorKind } from '../../art/sprites/npc.ts';
+
+/**
+ * The Last Lantern's furniture, in world units.
+ *
+ * Authored here rather than as grid characters because there are four kinds and
+ * a grid can only carry one character per tile: every other legend letter in
+ * this file means "a tile is this", and these mean "an object stands at this
+ * point". Positions are tile centres, so `x: 9.5` is the centre of column 9.
+ *
+ * Nothing here collides. That is the same rule every brazier, candle and vat in
+ * the game already follows — props are sprites standing on walkable floor, and
+ * the player walks through the chapel's braziers today — so a hearth on open
+ * floor is the building's existing convention rather than a new licence. It is
+ * also the only place in the game where that convention costs nothing, because
+ * the hub is the one room with nothing in it that can hurt you.
+ *
+ * `tests/world.test.ts` asserts every entry lands on a walkable tile of
+ * `hub_lantern` and that its kind is one Assets.ts actually rasterises. Without
+ * that, a furniture list and a grid that must agree are two files that can
+ * silently drift, and a decor point that lands in a wall draws a hearth halfway
+ * into a stone block with nothing to say so.
+ */
+export const HUB_DECOR: ReadonlyArray<{ kind: NpcDecorKind; x: number; y: number }> = [
+  // The fire the room is named for, one column west of the door axis so that
+  // walking in from the north passes the hearth rather than through it.
+  { kind: 'hearth', x: 9.5, y: 6.5 },
+  // Morrow's bench, drawn up to the fire from the east.
+  { kind: 'bench', x: 13.5, y: 7.5 },
+  // What the building keeps, in the south-west corner behind the records board.
+  { kind: 'stores', x: 5.5, y: 12.5 },
+  // Four lamps, at the walls rather than in the open. A chapel lights itself
+  // with braziers standing in the middle of the floor; a room somebody lives in
+  // puts the light where the furniture is.
+  { kind: 'lampstand', x: 2.5, y: 6.5 },
+  { kind: 'lampstand', x: 17.5, y: 6.5 },
+  { kind: 'lampstand', x: 7.5, y: 12.5 },
+  { kind: 'lampstand', x: 12.5, y: 12.5 },
+];
 
 export const SPECIAL_TEMPLATES: readonly RoomTemplate[] = [
   // -------------------------------------------------------------------------
@@ -198,21 +237,21 @@ export const SPECIAL_TEMPLATES: readonly RoomTemplate[] = [
     district: 'any',
     kind: 'hub',
     budgetScale: 0,
-    note: 'The Last Lantern, 20x14 so all four walls sit inside the camera frame — the view is 21.3 tiles wide by 14.8 deep at 1366x768, and at the original 26x18 the player never saw a corner and the first room of the game read as an unbounded brick field. Game reads lightAnchors in row-major order and slices the first five, so there must be no other L in this grid: weapon altar (3,3) W, permanent upgrades (16,3) E, run-history board (3,9) SW, Morrow the masksmith (16,9) SE, training dummy (9,11) centre-south. A four-pillar colonnade frames the nave; every walking line is 3+ tiles wide.',
+    note: 'The Last Lantern, 20x14 so all four walls sit inside the camera frame — the view is 21.3 tiles wide by 14.8 deep at 1366x768, and at the original 26x18 the player never saw a corner and the first room of the game read as an unbounded brick field. Game reads lightAnchors in row-major order and slices the first five, so there must be no other L in this grid: weapon altar (3,3) W, permanent upgrades (16,3) E, run-history board (3,9) SW, Morrow the masksmith (16,9) SE, training dummy (9,11) centre-south. Every walking line is 3+ tiles wide. The ten `o` blocks — eight of them new this pass — are the counters and crate stacks this room has and a combat room does not — they are the ONLY tiles in the game drawn out of the trim texture (WorldMesh sends TILE.COVER tops and sides to trimBuf), which measured hue 26.9 at saturation 0.405 against the floor\'s 21.4 at 0.203, so they are also the most saturated surface the chapel owns. They took the hub trim layer from 0.66% of frame to 4.8%. The furniture that stands ON the floor is HUB_DECOR above, not grid characters.',
     grid: [
       '##########D#########',
-      '#.........,........#',
+      '#.o.......,......o.#',
       '#.,,,.....P....,,,.#',
       '#.,L,,,,,,,,,,,,L,.#',
-      '#.,,,.....,....,,,.#',
+      '#.,,,.o...,..o.,,,.#',
       '#.....O.,,,,.O.....#',
       '#.......,,,,.......#',
       '#.......,,,,.......#',
       '#.,,,.O.,,,,.O.,,,.#',
       '#.,L,,,,,,,,,,,,L,.#',
-      '#.,,,...,,,....,,,.#',
+      '#.,,,.o.,,,..o.,,,.#',
       '#...o...,L,....o...#',
-      '#.......,,,........#',
+      '#.o.....,,,......o.#',
       '####################',
     ],
   },

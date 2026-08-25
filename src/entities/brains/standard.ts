@@ -173,15 +173,51 @@ export const spitterBrain: EnemyBrain = {
           //
           // Honest about what it is and honest about what it is not. The
           // Spitter's damage is a three-shot fan of half-spread 11 degrees
-          // that flies 30 units, so there is no radius around it that is a
-          // kill zone and no radius that is safe; this marker says only "this
-          // one is about to release something", which is what a 0.75 ring
-          // around a 0.34-radius body has always said. Critic pass 14 listed
-          // it as a disc, i.e. "everything within 0.75 is hit". Nothing within
-          // 0.75 is hit. The remaining honesty gap is DIRECTION — the fan is
-          // aimed and the marker is not — and closing it needs a cone on every
-          // Spitter wind-up in the game, which is a change to the busiest
-          // enemy in the roster and is not this round's scope.
+          // (SPIT_SPREAD is 22 and `fireFan` puts the three shots at -0.5, 0
+          // and +0.5 of it) that flies 30 units — SPIT_SPEED 7.5 for the
+          // 4-second projectile life `bullet()` sets — so there is no radius
+          // around it that is a kill zone and no radius that is safe; this
+          // marker says only "this one is about to release something", which
+          // is what a 0.75 ring around a 0.34-radius body has always said.
+          // Critic pass 14 listed it as a disc, i.e. "everything within 0.75
+          // is hit". Nothing within 0.75 is hit.
+          //
+          // THE REMAINING GAP IS DIRECTION, AND IT STAYS OPEN. `warnCone` now
+          // exists, so this was re-opened and measured rather than deferred
+          // again, and the measurement says a cone would be WORSE here:
+          //
+          // 1. A cone points at `e.facing`, and `e.faceToward(p.x, p.y)` runs
+          //    at the top of this update on every frame with no lock. The FAN
+          //    is fired about `e.vecX/e.vecY`, which stops tracking at 55% of
+          //    the wind-up — the lock is what makes the codex's promise true,
+          //    that keeping moving across it puts the whole spread behind you.
+          //    Driven directly with the player crossing at the real walk speed
+          //    of 5.4 u/s (tools/_spittercone.mjs): the two directions are
+          //    **13.1 degrees apart at the frame the fan leaves**, and 6.6 at
+          //    half speed. The authored half-spread is 11. So the cone would
+          //    be pointing further off the shot than its own half-width, and
+          //    it would do it exactly when the player is strafing, which is
+          //    the one manoeuvre this enemy is designed to lose to. Fixing
+          //    that needs a cone that reads `vecX/vecY`, and `warnCone`
+          //    deliberately reads `facing` because the Bell Warden's slam
+          //    resolves `angleDelta(a, e.facing)`. That is a second
+          //    declaration form, not a call-site change.
+          //
+          // 2. The noise objection is real but small, and it is not what
+          //    decides this: measured by the same diff method the telegraph
+          //    gate uses, the shipped 0.75 edge marker is 12,123 px of a
+          //    1920x1080 frame (0.58%) and an 8-unit, 23.5-degree cone is
+          //    37,989 (1.83%) — 3.1x. The foundry's first combat room holds a
+          //    Spitter wind-up in 57-63% of its frames with two at once.
+          //
+          // 3. And the intuition that a cone would over-claim its ground is
+          //    itself wrong, measured: `tools/marker-truth.mjs` reads the fan
+          //    filling **86.5%** of its own damaging wedge across the band it
+          //    fires from (SPIT_RANGE +/- SPIT_BAND, 3.9 to 7.1 units),
+          //    because three lanes 11 degrees apart, each with a bullet body
+          //    of 0.16 against a player of 0.34, are very nearly contiguous at
+          //    that range. A cone here would be honest about area and wrong
+          //    about aim, which is the worse of the two ways to be wrong.
           w.warnEdge(e, SPIT_MARK, HAZARD.warn, 0.24);
         }
         break;

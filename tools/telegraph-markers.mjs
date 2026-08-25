@@ -32,13 +32,21 @@
  */
 /**
  * @typedef {{ r: number, shape: string, inner?: number, arc?: number,
- *             on?: string, anchor?: string, from: string }} Marker
+ *             width?: number, on?: string, anchor?: string, from: string }} Marker
  * @type {Record<string, Marker[]>}
  */
 export const MARKERS = {
   chapel: [
     { r: 0.75, shape: 'edge', on: 'spitter', from: 'Spitter shot, SPIT_MARK in brains/standard.ts' },
-    { r: 2.6, shape: 'edge', from: 'Bell Warden ring burst, BW_RING_R1' },
+    {
+      // 1.5, not 2.6. `gappedRing` emits at BW_RING_R0 in both phases and the
+      // marker declared BW_RING_R1, so `warnEdge`'s "the middle is safe"
+      // covered 1.1 units of ground the volley sweeps from its first frame.
+      // Found by tools/marker-truth.mjs and fixed in the brain; this row moved
+      // with it, which is the cross-check in tests/telegraph.test.ts doing the
+      // job the vent band's row went a whole round without.
+      r: 1.5, shape: 'edge', from: 'Bell Warden ring burst, BW_RING_R0',
+    },
     { r: 3.3, shape: 'cone', arc: 1.15, from: 'Bell Warden slam, BW_SLAM_RADIUS + BW_SLAM_ARC' },
     {
       r: 3.7, shape: 'annulus', inner: 1.25,
@@ -66,5 +74,16 @@ export const MARKERS = {
   ossuary: [
     { r: 0.75, shape: 'edge', on: 'spitter', from: 'Spitter shot, SPIT_MARK in brains/standard.ts' },
     { r: 3.2, shape: 'disc', from: 'Hollow Sun radial spiral, HS_SPIRAL_MARK' },
+    {
+      // The fifth shape, and for four rounds it was in the game with nothing
+      // measuring it. The Shadow Line is a 24-damage capsule 18 units long
+      // and 0.55 wide, and its wind-up was `drawLine(..., 0.22)` - width
+      // literals at the call site, never routed through a declaration, so
+      // neither this table nor tests/telegraph.test.ts could see it existed.
+      // `r` is the LENGTH and `width` the half-width; both come from the
+      // constants hsRunAttack builds its own segment from.
+      r: 18, width: 0.55, shape: 'line',
+      from: 'Hollow Sun Shadow Line, HS_BEAM_LEN + HS_BEAM_WIDTH',
+    },
   ],
 };

@@ -30,8 +30,10 @@ export type EnemyState =
  * `edge`    the danger is ON the circle, not inside it — hazards that spawn at
  *           a radius, and a shot that leaves the enemy's own body.
  * `cone`    a sector of half-angle `telegraphArc` about `facing`.
+ * `line`    a capsule: everything within `telegraphWidth` of the segment that
+ *           runs `telegraphRadius` units from the enemy along `vecX/vecY`.
  */
-export type TelegraphShape = 'disc' | 'annulus' | 'edge' | 'cone';
+export type TelegraphShape = 'disc' | 'annulus' | 'edge' | 'cone' | 'line';
 
 export type EnemyAnim =
   | 'idle' | 'move' | 'telegraph' | 'attack' | 'hurt' | 'death'
@@ -152,6 +154,28 @@ export class Enemy {
    */
   telegraphArc = 0;
   /**
+   * Half-width of a `line`, in world units; zero for every other shape.
+   *
+   * The fifth shape, and it existed in the game for four rounds before any of
+   * this apparatus knew about it. The Hollow Sun's Shadow Line resolves
+   * `distToSegment(p.x, p.y, e.x, e.y, e.x + vecX * HS_BEAM_LEN, ...) <=
+   * HS_BEAM_WIDTH + p.radius` — a capsule, which no combination of a radius,
+   * an inner radius and a half-angle can describe — and it was telegraphed by
+   * a chain of ground sparks whose width was a literal at the call site,
+   * `drawLine(..., 0.12, 0.22)`, with no relationship to HS_BEAM_WIDTH at all.
+   * Measured: the marked band was 0.22 units wide against a lethal band of
+   * 2 * (0.55 + 0.34) = 1.78, so it drew 12.4% of its own kill zone and
+   * neither `tests/telegraph.test.ts` nor `telegraph-contrast` could see it,
+   * because a declaration is the only thing either of them can measure.
+   *
+   * Like `telegraphArc`, the DIRECTION is deliberately not stored. It is
+   * `vecX/vecY`, the same pair `hsRunAttack` builds the segment from, and the
+   * beam re-aims for the first 71% of its wind-up before it locks — so a copy
+   * taken when the marker was declared would describe a direction the attack
+   * will not take.
+   */
+  telegraphWidth = 0;
+  /**
    * Where the marker is CENTRED, when that is not the enemy.
    *
    * Almost every wind-up in the game resolves its damage about `e.x, e.y`, and
@@ -234,6 +258,7 @@ export class Enemy {
     this.telegraphShape = 'disc';
     this.telegraphInner = 0;
     this.telegraphArc = 0;
+    this.telegraphWidth = 0;
     this.telegraphAnchored = false;
     this.stagger = 0;
     this.anim = 'idle';
@@ -290,6 +315,7 @@ export class Enemy {
     this.telegraphRadius = 0;
     this.telegraphInner = 0;
     this.telegraphArc = 0;
+    this.telegraphWidth = 0;
     this.telegraphShape = 'disc';
     this.telegraphAnchored = false;
     this.state = s;

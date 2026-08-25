@@ -67,9 +67,61 @@ import type { AnimClip } from '../Atlas.ts';
  * record and the label table cannot drift apart. Game.ts should import this
  * type rather than restating the union.
  */
-export type NpcKind = 'altar' | 'upgrades' | 'history' | 'morrow' | 'dummy';
+export type NpcStationKind = 'altar' | 'upgrades' | 'history' | 'morrow' | 'dummy';
 
-export const NPC_KINDS: readonly NpcKind[] = ['altar', 'upgrades', 'history', 'morrow', 'dummy'];
+/**
+ * The Lantern's furniture: things that are IN the room and cannot be used.
+ *
+ * These exist because of a measurement, not a wish for more props. The hub
+ * borrows the chapel's entire material set, and with the layer-ownership mask
+ * (tools/_hublayers.mjs) the hub frame is 54.94% floor, 24.91% wall top, 14.06%
+ * wall side and 0.66% trim — 94.57% room mesh, every pixel of it a district
+ * texture under a district light rig, neither of which is reachable outside
+ * content/districtData.ts and render/. Everything else in the room shares 5.43%.
+ *
+ * So the room cannot be given a different SURFACE from here. What it can be
+ * given is different CONTENTS, and the contents have to be worth the 5.43%:
+ * `loadRoomVisuals` used to fill the hub with the chapel's ruin vocabulary —
+ * rubble piles, skulls, bare stone — which is the set dressing of the room the
+ * player is trying to feel like they have left. A hearth, a bench, a stack of
+ * stores and a stand of lamps are the smallest set that says people live here.
+ *
+ * They are drawn through the same renderer path as the stations
+ * (SceneRenderer.drawHubStation), which pushes at `tintAmount: 0`. That matters:
+ * ordinary props are pushed toward the district's fog colour at 0.42-0.54, so
+ * roughly half of a prop's colour is the chapel's. These are the only objects in
+ * the room that keep all of theirs.
+ *
+ * WHAT THEY MAY NOT HAVE. No `lamp()` and therefore no FRIENDLY lens. That
+ * five-pixel brass lamp is the hub's "this is a thing you can walk up to" cue
+ * and all five stations wear exactly one; putting it on a crate would spend the
+ * one signal the room has for telling furniture from a vendor. The hearth and
+ * the lampstands are lit, and they are lit in FIRE, which is the language the
+ * room's other flames already speak.
+ */
+export type NpcDecorKind = 'hearth' | 'bench' | 'stores' | 'lampstand';
+
+export type NpcKind = NpcStationKind | NpcDecorKind;
+
+/** The five walk-up stations, in the order Game.ts assigns them to anchors. */
+export const NPC_STATION_KINDS: readonly NpcStationKind[] = [
+  'altar', 'upgrades', 'history', 'morrow', 'dummy',
+];
+
+/** The furniture. Placed by HUB_DECOR in world/templates/special.ts. */
+export const NPC_DECOR_KINDS: readonly NpcDecorKind[] = [
+  'hearth', 'bench', 'stores', 'lampstand',
+];
+
+/**
+ * Everything Assets.ts rasterises and registers.
+ *
+ * Built from the two lists rather than restated, so a kind that exists in the
+ * type and not in the atlas is not expressible. AtlasResult answers a missing
+ * key with a 1x1 magenta frame rather than throwing, so a kind left out of this
+ * array would simply not appear and nothing would say so.
+ */
+export const NPC_KINDS: readonly NpcKind[] = [...NPC_STATION_KINDS, ...NPC_DECOR_KINDS];
 
 /**
  * The atlas key for a station. Exported as a function rather than left to the
@@ -100,16 +152,33 @@ export const NPC_SIZE: Readonly<Record<NpcKind, { w: number; h: number }>> = {
   history: { w: 36, h: 50 },
   morrow: { w: 32, h: 50 },
   dummy: { w: 36, h: 46 },
+  // The hearth is the widest thing in the room and deliberately not the
+  // tallest: it is a fire on the floor, so its mass belongs low and broad.
+  hearth: { w: 54, h: 44 },
+  bench: { w: 42, h: 24 },
+  stores: { w: 40, h: 34 },
+  // Narrow and tall, so a stand of them reads as verticals in a room whose
+  // other furniture is all horizontal.
+  lampstand: { w: 18, h: 40 },
 };
 
-/** Billboard height in world units, i.e. NPC_SIZE[kind].h / 32. */
-export const NPC_HEIGHT_UNITS: Readonly<Record<NpcKind, number>> = {
-  altar: NPC_SIZE.altar.h / 32,
-  upgrades: NPC_SIZE.upgrades.h / 32,
-  history: NPC_SIZE.history.h / 32,
-  morrow: NPC_SIZE.morrow.h / 32,
-  dummy: NPC_SIZE.dummy.h / 32,
-};
+/**
+ * Billboard height in world units, i.e. NPC_SIZE[kind].h / 32.
+ *
+ * This table shipped exported and referenced by nothing at all — the third
+ * artefact in this round's sweep that was authored, registered and never read
+ * (the others: the composite's whole `tintAmount` grade, and the hub itself,
+ * which no instrument in `npm run gates` has ever pointed a camera at). Its own
+ * doc comment describes a relationship with `drawHubLabels` that was expressed
+ * in Game.ts as a hardcoded 1.9. It is now what that call site actually reads,
+ * so the contract is enforced instead of described: nothing moves today, because
+ * the tallest station is 52/32 = 1.625 units and the label floor is still 1.9,
+ * and a taller station added later pushes its own label clear rather than
+ * wearing it.
+ */
+export const NPC_HEIGHT_UNITS: Readonly<Record<NpcKind, number>> = Object.fromEntries(
+  NPC_KINDS.map((k) => [k, NPC_SIZE[k].h / 32]),
+) as Record<NpcKind, number>;
 
 /** Total frames in each set, for atlas budgeting and for the registration loop. */
 export const NPC_FRAMES: Readonly<Record<NpcKind, number>> = {
@@ -118,6 +187,10 @@ export const NPC_FRAMES: Readonly<Record<NpcKind, number>> = {
   history: 2,
   morrow: 3,
   dummy: 4,
+  hearth: 4,
+  bench: 1,
+  stores: 1,
+  lampstand: 2,
 };
 
 export interface NpcSpriteSet {
@@ -170,6 +243,32 @@ const HAIR = { dark: 0x1f1c24, mid: 0x726c78, light: 0xa9a3ad } as const;
  * wide and a ramp would never be seen.
  */
 const BURGUNDY = 0x6d2f3a;
+
+/**
+ * Live fire, for the hearth and the lampstands.
+ *
+ * `core` is 0xffe9b0 and NOT white, and that is a rule rather than a preference.
+ * HOSTILE.core and FRIENDLY.core are both effectively white, and a projectile is
+ * a near-white core inside a dark rim; `tools/decor-salience.mjs` exists because
+ * decoration that reaches a projectile's contrast steals the read a projectile
+ * needs. The player does fire in the hub — the training dummy is a station — so
+ * the brightest texel of the room's furniture stays one step under the brightest
+ * texel of his own bullets.
+ *
+ * The ramp is the hazard family's, warmed: HAZARD.active for the body and
+ * HAZARD.warn for the hot edge, so a fire in this room and a fire on a chapel
+ * brazier are the same substance. What separates them is that these are lit and
+ * the props are pushed 42-54% toward the district fog.
+ */
+const FIRE = {
+  deep: 0x7a2b06,
+  body: 0xff7a2a,
+  hot: 0xffc74a,
+  core: 0xffe9b0,
+} as const;
+
+/** Cold wrought iron: lamp poles, the hearth basket, the tripod. */
+const IRON = { dark: 0x1b1b22, mid: 0x33333e, light: 0x525260 } as const;
 
 // ---------------------------------------------------------------------------
 // Geometry contract
@@ -290,6 +389,46 @@ function npcFinish(pc: PixelCanvas, lamps: Lamp[]): void {
   for (const l of lamps) stampLens(pc, l);
   pc.outline(OUTLINE, false);
   for (const l of lamps) lampGlow(pc, l, FRIENDLY.body);
+}
+
+/** A live flame's centre and reach, in canvas pixels, for the halo pass. */
+interface Fire {
+  x: number;
+  y: number;
+  r: number;
+}
+
+/**
+ * The furniture's finish. `npcFinish` with the station lamp taken out and a
+ * fire halo put in.
+ *
+ * Same three shading passes in the same order, so a bench and the records board
+ * standing next to it are shaded by the same light. What it does NOT do is
+ * stamp a FRIENDLY lens or halo one, because that pair is the walk-up cue and
+ * furniture is not walk-up. See NpcDecorKind.
+ */
+function decorFinish(pc: PixelCanvas, fires: Fire[]): void {
+  pc.shadeDirectional(-0.55, -1, 0.28, 3);
+  pc.ambientOcclusion(0.26, 0.6);
+  // Re-asserted after the shading passes for the reason stampLens gives: AO
+  // darkens by depth down the canvas, and a flame that dims because it sits low
+  // in its own frame stops reading as the light source in the room.
+  for (const f of fires) pc.ellipse(f.x, f.y, 1.2, 1.8, FIRE.core);
+  pc.outline(OUTLINE, false);
+  for (const f of fires) {
+    const y0 = Math.max(1, Math.floor(f.y - f.r));
+    const y1 = Math.min(pc.h - 2, Math.ceil(f.y + f.r));
+    const x0 = Math.max(1, Math.floor(f.x - f.r));
+    const x1 = Math.min(pc.w - 2, Math.ceil(f.x + f.r));
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        if (pc.alphaAt(x, y) > 0) continue;
+        const d = Math.hypot(x + 0.5 - f.x, y + 0.5 - f.y);
+        if (d >= f.r) continue;
+        pc.blend(x, y, FIRE.hot, (1 - d / f.r) * 0.3);
+      }
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -738,6 +877,291 @@ function drawDummy(pc: PixelCanvas, body: number, head: number): Lamp[] {
 }
 
 // ---------------------------------------------------------------------------
+// THE FURNITURE
+// ---------------------------------------------------------------------------
+
+/**
+ * Flame shape per hearth frame: horizontal offset of the base, total height,
+ * and how far the tip leans off it.
+ *
+ * Four frames rather than two because this is the largest live thing in the
+ * room and a two-frame fire reads as a light being switched rather than as
+ * something burning. The heights run 13-18 and no two consecutive frames move
+ * the tip the same way, so the flame never appears to pulse on a beat.
+ */
+const HEARTH_FLAME: ReadonlyArray<{ dx: number; h: number; lean: number }> = [
+  { dx: 0, h: 16, lean: 1 },
+  { dx: -1, h: 19, lean: -2 },
+  { dx: 1, h: 13, lean: 2 },
+  { dx: 0, h: 17, lean: -1 },
+];
+
+/** Ember positions on the hearth bed, in canvas pixels. */
+const HEARTH_EMBERS: readonly { x: number; y: number; hot: boolean }[] = (() => {
+  const rnd = new PRNG('cinder:npc:hearth:embers');
+  const out: { x: number; y: number; hot: boolean }[] = [];
+  for (let i = 0; i < 14; i++) {
+    const a = rnd.range(0, Math.PI * 2);
+    const r = Math.sqrt(rnd.next());
+    out.push({
+      x: Math.round(27 + Math.cos(a) * r * 11),
+      y: Math.round(37 + Math.sin(a) * r * 3),
+      hot: rnd.bool(0.45),
+    });
+  }
+  return out;
+})();
+
+/**
+ * The hearth — an iron fire basket on a stone kerb, under a tripod and a pot.
+ *
+ * The read is LOW AND WIDE WITH ONE VERTICAL: a 36-pixel ellipse of stone with
+ * a flame standing out of it and three thin legs converging above. Nothing else
+ * in the hub is round in plan — the stations are all rectangular masses — so the
+ * one circular object in the room is the one the room is named after.
+ *
+ * The pot hangs off-centre rather than over the fire, which is both what you do
+ * with a pot you are not currently cooking in and the only way the flame keeps
+ * its silhouette.
+ */
+function drawHearth(pc: PixelCanvas, frame: number): Fire[] {
+  const g = groundOf(pc.h);
+  const cx = 27;
+  const spec = HEARTH_FLAME[frame % HEARTH_FLAME.length];
+  // The bed sits seven rows off the foot, so the FRONT arc of the kerb (which
+  // reaches 5.0 below it, plus a 2px stone) lands exactly on the lowest row art
+  // may occupy and the outline gutter stays clear.
+  const ky = g - 7;
+
+  /**
+   * One tongue of flame, as a stack of ellipses that narrows and leans as it
+   * rises, with a low-amplitude wobble on the width.
+   *
+   * Written as a stack rather than as a polygon, which is what this was first,
+   * and the polygon version is worth recording as a wrong answer: five points
+   * and straight edges between them produced a hard isoceles triangle that read
+   * as a tent standing over the logs. Fire has no straight edges. A stack of
+   * ellipses whose radius follows (1 - t)^0.7 with a sine on top does, and it
+   * costs the same.
+   */
+  const tongue = (bx: number, base: number, h: number, w: number, lean: number, col: number): void => {
+    const steps = 9;
+    for (let i = 0; i < steps; i++) {
+      const t = i / (steps - 1);
+      const rx = Math.max(0.9, w * (1 - t) ** 0.7 * (1 + 0.18 * Math.sin(t * 8 + lean)));
+      pc.ellipse(bx + lean * t * t, base - h * t, rx, Math.max(1.1, rx * 0.85), col);
+    }
+  };
+
+  // The BACK half of the kerb, laid before anything that stands in it.
+  for (let a = Math.PI + 0.12; a <= Math.PI * 2 - 0.12; a += 0.07) {
+    pc.ellipse(cx + Math.cos(a) * 21, ky + Math.sin(a) * 5, 2.4, 1.9, SLATE.mid);
+  }
+  // Ash bed.
+  pc.ellipse(cx, ky, 19, 4.6, SLATE.dark);
+  pc.ellipse(cx, ky, 15, 3.4, mixHex(SLATE.dark, FIRE.deep, 0.4));
+
+  // Tripod: one pixel of iron per leg, because three 2px legs formed a cage
+  // around the flame and took the silhouette off it.
+  pc.line(9, ky + 2, cx - 1, 8, IRON.mid, 1);
+  pc.line(45, ky + 2, cx + 1, 8, IRON.mid, 1);
+  pc.line(cx, ky - 2, cx, 9, IRON.dark, 1);
+  pc.ellipse(cx, 7, 2.6, 1.6, IRON.light);
+  pc.px(cx, 7, IRON.dark);
+
+  // Burnt logs, crossed on the bed.
+  pc.capsule(cx - 10, ky - 1, cx + 7, ky - 3, 2, WOOD.dark);
+  pc.capsule(cx - 6, ky - 3, cx + 11, ky, 2, mixHex(WOOD.mid, FIRE.deep, 0.4));
+  pc.capsule(cx - 9, ky - 4, cx + 3, ky + 1, 1.4, WOOD.mid);
+  for (const e of HEARTH_EMBERS) pc.px(e.x, e.y - 2, e.hot ? FIRE.body : FIRE.deep);
+
+  // The flame: three tongues, widest and coolest outside, each one leaning a
+  // little further than the one behind it.
+  const base = ky - 2;
+  const bx = cx + spec.dx;
+  tongue(bx, base, spec.h, 7.5, spec.lean, FIRE.deep);
+  tongue(bx, base - 1, spec.h * 0.86, 4.8, spec.lean * 1.6, FIRE.body);
+  tongue(bx + spec.lean * 0.5, base - 2, spec.h * 0.58, 2.6, spec.lean * 2, FIRE.hot);
+  // Detached tongues above the tip, on their own phase so they do not track it.
+  pc.ellipse(bx + spec.lean * 2 + 1, base - spec.h - 3, 1.6, 2.2, FIRE.body);
+  pc.px(bx + 4 - frame, base - spec.h - 5 - (frame % 3), FIRE.hot);
+  pc.px(bx - 5 + frame, base - spec.h - 2 + (frame % 2), FIRE.body);
+
+  // The FRONT half of the kerb, over the foot of the fire, so the flame sits
+  // inside the ring instead of on top of it.
+  for (let a = 0.1; a <= Math.PI - 0.1; a += 0.06) {
+    const sx = cx + Math.cos(a) * 21;
+    const sy = ky + Math.sin(a) * 5;
+    pc.ellipse(sx, sy, 2.6, 2, SLATE.mid);
+    pc.ellipse(sx, sy - 1, 2.2, 1.1, SLATE.light);
+  }
+  // Eight joints around the ring, so it reads as laid stone rather than a bowl.
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + 0.19;
+    pc.px(cx + Math.cos(a) * 20, ky + Math.sin(a) * 4.8, SLATE.dark);
+    pc.px(cx + Math.cos(a) * 22, ky + Math.sin(a) * 5.4, SLATE.dark);
+  }
+
+  // The pot, hung off the apex on a hook, to the side the flame leans away
+  // from. A bail handle and a rim, because a rectangle of brass reads as a box.
+  pc.line(cx + 1, 9, 38, 12, IRON.dark, 1);
+  pc.line(35, 12, 33, 16, BRASS.dark, 1);
+  pc.line(41, 12, 43, 16, BRASS.dark, 1);
+  pc.ellipse(38, 19, 5.4, 4.4, BRASS.mid);
+  pc.ellipse(36.5, 18, 3.4, 2.6, BRASS.light);
+  pc.ellipse(38, 21, 4.6, 2.4, BRASS.dark);
+  pc.fillRect(33, 14, 11, 2, BRASS.mid);
+  pc.fillRect(33, 14, 11, 1, BRASS.light);
+
+  return [{ x: bx + spec.lean, y: base - spec.h * 0.5, r: 17 }];
+}
+
+/**
+ * Morrow's bench, which he offers out loud: "Take the bench if you need it."
+ *
+ * The only object in the hub authored from a line of dialogue, and the cheapest
+ * thing in the room that says somebody sits down here. A folded blanket at one
+ * end and a pair of boots under it are the whole argument; without them it is a
+ * plank on two legs and reads as a barricade.
+ */
+function drawBench(pc: PixelCanvas): Fire[] {
+  const g = groundOf(pc.h);
+
+  // Legs and the stretcher between them.
+  pc.fillRect(6, g - 9, 3, 9, WOOD.dark);
+  pc.fillRect(33, g - 9, 3, 9, WOOD.dark);
+  pc.fillRect(9, g - 5, 24, 2, WOOD.dark);
+
+  // Seat: one plank, lit along its top arris and shadowed under its front edge.
+  pc.fillRect(3, g - 13, 36, 4, WOOD.mid);
+  pc.fillRect(3, g - 13, 36, 1, WOOD.light);
+  pc.fillRect(3, g - 10, 36, 1, shadeHex(WOOD.dark, -0.2));
+  for (const x of [14, 26]) pc.fillRect(x, g - 12, 1, 3, WOOD.dark);
+
+  // Folded blanket, chapel burgundy so it belongs to this building.
+  pc.fillRect(6, g - 19, 13, 6, BURGUNDY);
+  pc.fillRect(6, g - 19, 13, 1, shadeHex(BURGUNDY, 0.3));
+  pc.fillRect(6, g - 16, 13, 1, shadeHex(BURGUNDY, -0.3));
+  pc.fillRect(6, g - 14, 13, 1, shadeHex(BURGUNDY, -0.15));
+
+  // A tin cup left on the far end.
+  pc.fillRect(29, g - 17, 5, 4, STEEL.mid);
+  pc.fillRect(29, g - 17, 5, 1, STEEL.light);
+  pc.px(34, g - 16, STEEL.dark);
+  pc.px(34, g - 15, STEEL.dark);
+
+  // Boots under the seat, toes out.
+  pc.fillRect(19, g - 5, 6, 4, LEATHER.mid);
+  pc.fillRect(19, g - 2, 7, 2, LEATHER.dark);
+  pc.fillRect(26, g - 5, 6, 4, LEATHER.dark);
+  pc.fillRect(26, g - 2, 7, 2, shadeHex(LEATHER.dark, -0.25));
+
+  return [];
+}
+
+/**
+ * The stores: crates, a barrel, sacks and a coil of rope.
+ *
+ * This is the mass. The hub frame measured 54.94% bare floor, and bare floor is
+ * what a room looks like when nobody keeps anything in it. Crates are also the
+ * one furniture shape that stacks, so one sprite supplies two heights and a
+ * corner the eye can follow.
+ */
+function drawStores(pc: PixelCanvas): Fire[] {
+  const g = groundOf(pc.h);
+
+  // Barrel on the right, staves and two brass hoops.
+  pc.fillRect(23, g - 18, 13, 18, WOOD.mid);
+  pc.fillRect(23, g - 18, 2, 18, WOOD.light);
+  pc.fillRect(34, g - 18, 2, 18, WOOD.dark);
+  for (const x of [27, 30]) pc.fillRect(x, g - 18, 1, 18, shadeHex(WOOD.dark, 0.1));
+  pc.fillRect(23, g - 15, 13, 2, BRASS.mid);
+  pc.fillRect(23, g - 5, 13, 2, BRASS.mid);
+  pc.ellipse(29.5, g - 18, 6.5, 2.6, WOOD.light);
+  pc.ellipse(29.5, g - 18, 5, 1.8, WOOD.dark);
+
+  // Lower crate.
+  pc.fillRect(3, g - 17, 17, 17, WOOD.mid);
+  pc.strokeRect(3, g - 17, 17, 17, WOOD.dark);
+  pc.line(4, g - 16, 18, g - 2, WOOD.light, 1);
+  pc.line(18, g - 16, 4, g - 2, WOOD.light, 1);
+  for (const [x, y] of [[3, g - 17], [18, g - 17], [3, g - 2], [18, g - 2]]) {
+    pc.fillRect(x, y, 2, 2, BRASS.mid);
+  }
+
+  // Upper crate, offset so the stack has a corner rather than a flat face.
+  pc.fillRect(6, g - 28, 13, 11, WOOD.light);
+  pc.strokeRect(6, g - 28, 13, 11, WOOD.dark);
+  pc.fillRect(6, g - 24, 13, 1, WOOD.dark);
+  pc.fillRect(11, g - 28, 3, 11, mixHex(WOOD.mid, LINEN.dark, 0.4));
+
+  // Oilcloth thrown over the top corner — Tallow wraps goods in it, so the
+  // building has some.
+  pc.polygon([5, g - 29, 14, g - 29, 12, g - 22, 4, g - 24], LEATHER.dark);
+  pc.line(5, g - 29, 14, g - 29, LEATHER.mid, 1);
+
+  // Sacks in front, and a coil of rope beside them.
+  pc.ellipse(11, g - 2, 6, 3.4, LINEN.mid);
+  pc.ellipse(11, g - 3, 5, 2.4, LINEN.light);
+  pc.ellipse(19, g - 1, 5, 2.8, LINEN.dark);
+  pc.ellipseRing(31, g - 2, 5, 2.4, 1, LINEN.dark);
+  pc.ellipseRing(31, g - 2, 3, 1.4, 1, LINEN.mid);
+
+  return [];
+}
+
+/** Flame inset per lampstand frame: the glass is small, so this is one pixel. */
+const LAMPSTAND_FLAME: ReadonlyArray<{ dy: number; tall: number }> = [
+  { dy: 0, tall: 3 },
+  { dy: 1, tall: 2.2 },
+];
+
+/**
+ * A floor lantern: iron pole, three feet, a glazed brass housing.
+ *
+ * Repeated four times around the room, which is the point. The chapel lights
+ * itself with braziers standing in the open; a room people live in has the
+ * lamps at the edges, where the furniture is, and there are more of them.
+ *
+ * It is narrow on purpose. The stations, the bench, the stores and the hearth
+ * are all wider than they are tall; a stand of thin verticals is the only thing
+ * in the room breaking that, and it does it at the walls where the eye is not
+ * looking for a station.
+ */
+function drawLampstand(pc: PixelCanvas, frame: number): Fire[] {
+  const g = groundOf(pc.h);
+  const spec = LAMPSTAND_FLAME[frame % LAMPSTAND_FLAME.length];
+
+  // Three feet, splayed.
+  pc.line(9, g - 1, 4, g - 4, IRON.mid, 2);
+  pc.line(9, g - 1, 14, g - 4, IRON.mid, 2);
+  pc.ellipse(9, g - 1, 4, 1.6, IRON.dark);
+
+  // Pole, lit down its left arris.
+  pc.fillRect(8, 13, 3, g - 14, IRON.mid);
+  pc.fillRect(8, 13, 1, g - 14, IRON.light);
+  pc.fillRect(10, 13, 1, g - 14, IRON.dark);
+  // A collar, so the pole is not one unbroken bar for 24 pixels.
+  pc.fillRect(7, g - 14, 5, 2, IRON.light);
+
+  // Housing: brass cap, brass foot, glass between, two corner bars.
+  pc.fillRect(3, 3, 12, 3, BRASS.dark);
+  pc.fillRect(4, 2, 10, 1, BRASS.mid);
+  pc.px(9, 1, BRASS.light);
+  pc.fillRect(4, 6, 10, 8, mixHex(FIRE.deep, OUTLINE, 0.55));
+  pc.fillRect(3, 13, 12, 3, BRASS.mid);
+  pc.fillRect(3, 6, 2, 8, BRASS.mid);
+  pc.fillRect(13, 6, 2, 8, BRASS.dark);
+
+  // The flame inside the glass.
+  const fy = 11 - spec.dy;
+  pc.ellipse(9, fy, 2, spec.tall, FIRE.body);
+  pc.ellipse(9, fy, 1.2, spec.tall * 0.7, FIRE.hot);
+
+  return [{ x: 9, y: fy, r: 8 }];
+}
+
+// ---------------------------------------------------------------------------
 // Clips
 // ---------------------------------------------------------------------------
 
@@ -775,6 +1199,16 @@ const CLIPS: Readonly<Record<NpcKind, ClipDef[]>> = {
     // for 'hit' costs nothing and a caller that does gets it for free.
     { name: 'hit', count: 2, fps: 14, loop: false },
   ],
+  // The hearth runs fastest because it is the only thing in the room that is
+  // actually burning rather than guttering behind glass, and 7fps over four
+  // frames is a 0.57s cycle that shares no period with any lamp above.
+  hearth: [{ name: 'idle', count: 4, fps: 7, loop: true }],
+  bench: [{ name: 'idle', count: 1, fps: 1, loop: true }],
+  stores: [{ name: 'idle', count: 1, fps: 1, loop: true }],
+  // 3fps, and the four instances are phased apart by SceneRenderer.
+  // drawHubStation, which derives its phase from position — so four lamps on one
+  // clip still do not gutter together.
+  lampstand: [{ name: 'idle', count: 2, fps: 3, loop: true }],
 };
 
 /**
@@ -783,7 +1217,7 @@ const CLIPS: Readonly<Record<NpcKind, ClipDef[]>> = {
  */
 const DUMMY_POSE: ReadonlyArray<readonly [number, number]> = [[0, 0], [0, 1], [3, 6], [-1, -2]];
 
-function drawFrame(kind: NpcKind, pc: PixelCanvas, frame: number): Lamp[] {
+function drawStationFrame(kind: NpcStationKind, pc: PixelCanvas, frame: number): Lamp[] {
   switch (kind) {
     case 'altar': return drawAltar(pc, frame);
     case 'upgrades': return drawUpgrades(pc, frame);
@@ -794,6 +1228,27 @@ function drawFrame(kind: NpcKind, pc: PixelCanvas, frame: number): Lamp[] {
       return drawDummy(pc, body, head);
     }
   }
+}
+
+function drawDecorFrame(kind: NpcDecorKind, pc: PixelCanvas, frame: number): Fire[] {
+  switch (kind) {
+    case 'hearth': return drawHearth(pc, frame);
+    case 'bench': return drawBench(pc);
+    case 'stores': return drawStores(pc);
+    default: return drawLampstand(pc, frame);
+  }
+}
+
+/**
+ * Which of the two families a kind belongs to.
+ *
+ * A predicate over NPC_DECOR_KINDS rather than a second literal list: the two
+ * arrays at the top of this file are the only place either membership is
+ * written down, so a kind cannot be in the type, in the atlas and in neither
+ * finish path.
+ */
+function isDecor(kind: NpcKind): kind is NpcDecorKind {
+  return (NPC_DECOR_KINDS as readonly string[]).includes(kind);
 }
 
 /**
@@ -821,8 +1276,8 @@ export function buildNpcFrames(kind: NpcKind): NpcSpriteSet {
   const frames: PixelCanvas[] = [];
   for (let i = 0; i < cursor; i++) {
     const pc = new PixelCanvas(size.w, size.h);
-    const lamps = drawFrame(kind, pc, i);
-    npcFinish(pc, lamps);
+    if (isDecor(kind)) decorFinish(pc, drawDecorFrame(kind, pc, i));
+    else npcFinish(pc, drawStationFrame(kind, pc, i));
     frames.push(pc);
   }
 

@@ -194,9 +194,10 @@ function runFight(id: BossId, seed: number): Harness {
     spawnParticle() { return null; },
     spawnBurst(): void {},
     spawnRing(): void {},
-    // Mirror World.warnDisc/warnAnnulus/warnEdge/warnCone: the marker's
-    // geometry and the enemy's declared geometry are one set of numbers, so a
-    // brain cannot warn about a shape the renderer will not draw.
+    // Mirror World.warnDisc/warnAnnulus/warnEdge/warnCone/warnLine: the
+    // marker's geometry and the enemy's declared geometry are one set of
+    // numbers, so a brain cannot warn about a shape the renderer will not
+    // draw.
     warnDisc(e: Enemy, radius: number): void {
       e.telegraphShape = 'disc'; e.telegraphRadius = radius;
       e.telegraphInner = 0; e.telegraphArc = 0;
@@ -222,6 +223,14 @@ function runFight(id: BossId, seed: number): Harness {
     warnCone(e: Enemy, radius: number, halfArc: number): void {
       e.telegraphShape = 'cone'; e.telegraphRadius = radius;
       e.telegraphInner = 0; e.telegraphArc = halfArc;
+    },
+    // The fifth shape. A capsule's size is two numbers, so the stub carries
+    // both — a stub that dropped the half-width would let a brain declare a
+    // beam of zero width and this harness would call it fine.
+    warnLine(e: Enemy, length: number, halfWidth: number): void {
+      e.telegraphShape = 'line'; e.telegraphRadius = length;
+      e.telegraphInner = 0; e.telegraphArc = 0; e.telegraphWidth = halfWidth;
+      e.telegraphAnchored = false;
     },
     plantSigilBomb(): void {},
     killEnemy(): void {},

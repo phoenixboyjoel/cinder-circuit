@@ -1157,6 +1157,30 @@ export class Menus implements UIRoot {
   }
 
   /**
+   * The empty state for a column that owns real estate whether or not it has
+   * anything in it.
+   *
+   * `.cc-empty` — one faint line of type — is the right answer for a list that
+   * is a few rows tall. It is not the right answer for the LOADOUT's SIGILS
+   * column, which is a fixed grid track: measured at 1920x1080 with a fresh run
+   * it is 604x714px of plate holding a heading, a rule and nothing else, and it
+   * is the widest of the three columns because it expects the most. A faint
+   * eleven-word line at the top of that reads as a rendering failure rather
+   * than as a state.
+   *
+   * So this is a plate: it takes the area, says what is missing, and says what
+   * puts something there. The second line is the part that earns it — a player
+   * in their first room does not otherwise learn from this screen that sigils
+   * come from rooms, or that synergies are not something you can go and buy.
+   */
+  private static emptyBlock(head: string, body: string): HTMLElement {
+    const box = el('div', 'cc-void');
+    box.appendChild(el('p', 'cc-void__head', head));
+    box.appendChild(el('p', 'cc-void__body', body));
+    return box;
+  }
+
+  /**
    * Keeps a scroller's fold — the line where its list is cut off — on a row
    * boundary, and toggles `is-more-above` / `is-more-below` on its port so the
    * edge marks are shown only when there is genuinely content past that edge.
@@ -1266,18 +1290,60 @@ export class Menus implements UIRoot {
     let texel = 1;
 
     /**
-     * The leaf boxes under `root` that an edge is not allowed to cut: every run
-     * of text, and every control, because half a slider is as wrong as half a
-     * word. Everything between them — a row's own padding, the space above a
-     * note, the gap under a segmented control — is fair ground for a cut.
+     * The boxes in and under `root` that an edge is not allowed to cut.
      *
-     * This is the difference between cutting at the nearest whitespace and
-     * cutting away the whole straddling row. Measured with a whole-row rule at
-     * 1366x768, resting at the top of the list, the fold had to climb 50.8px to
-     * clear the AIM ASSIST row and left that much bare plate between the last
-     * visible row and the amber rule; at 1920x1080 one resting position cost
-     * 76.9px. The row was never the unit that mattered. A glyph is.
+     * The declaration used to be "every run of text, and every control, because
+     * half a slider is as wrong as half a word", and the implementation of the
+     * second half was `querySelectorAll('input, button')`. That is the
+     * population trap this codebase keeps finding: a box that PAINTS and is
+     * neither a text node nor an input nor a button was outside the census, so
+     * the fold was free to cut it, and the tool that checked the fold asked the
+     * same function the same question and agreed.
+     *
+     * `.cc-row` paints. `background: rgba(255,255,255,0.012)` on every settings
+     * row and `border-left: 2px solid var(--accent)` plus an 8% amber wash on
+     * the focused one — a plate the full height of the row, label to note.
+     * `.cc-ref__row` paints a bottom rule. `.cc-kv` and `.cc-h3` paint. None of
+     * them were counted.
+     *
+     * Measured on the shipped build at 1920x1080 with settings at rest: the
+     * scroller's clip edge fell at y=927, the FLASH INTENSITY row ran
+     * 846..1005, and its atoms were the label at 852..888, the range input at
+     * 897..915 and the note at 927..999. Nothing STRADDLED 927 — the note's box
+     * starts exactly on it — so the fold computed 0 and the row was cut between
+     * its control and its own explanation, with the amber port rule drawn
+     * across the row's plate. Six of the twelve viewport/screen pairs measured
+     * the same way, and `tools/_scratch/portcut.mjs` counted 22 painted boxes
+     * cut across 42 port views.
+     *
+     * So `root` itself is in the census now, and so is every descendant that
+     * paints a background, a border or a shadow. Where a list's rows are plates
+     * — settings, the controls sheets, the loadout's key/value tables — that
+     * collapses to the whole-row rule the earlier comment here rejected on cost
+     * grounds ("the fold had to climb 50.8px... The row was never the unit that
+     * mattered. A glyph is."). It was right about the glyph and wrong about the
+     * row: a glyph is the FINEST unit an edge must clear, not the only one, and
+     * the row's own plate is a coarser one that was simply not being asked
+     * about. Where a list's rows do NOT paint, the behaviour is unchanged and
+     * the fold still stops at the nearest whitespace.
      */
+    const paints = (el: Element): boolean => {
+      const s = getComputedStyle(el);
+      if (s.visibility === 'hidden' || s.display === 'none') return false;
+      if (s.backgroundImage !== 'none') return true;
+      if (s.boxShadow !== 'none') return true;
+      const bg = s.backgroundColor;
+      if (bg !== '' && bg !== 'transparent' && !/,\s*0\)$/.test(bg)) return true;
+      for (const side of ['Top', 'Right', 'Bottom', 'Left'] as const) {
+        const style = s.getPropertyValue(`border-${side.toLowerCase()}-style`);
+        if (style === 'none' || style === 'hidden') continue;
+        if (Number.parseFloat(s.getPropertyValue(`border-${side.toLowerCase()}-width`)) <= 0) continue;
+        const color = s.getPropertyValue(`border-${side.toLowerCase()}-color`);
+        if (!/,\s*0\)$/.test(color)) return true;
+      }
+      return false;
+    };
+
     const atoms = (root: Element): Array<{ top: number; bottom: number }> => {
       const out: Array<{ top: number; bottom: number }> = [];
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -1292,6 +1358,16 @@ export class Menus implements UIRoot {
       for (const control of Array.from(root.querySelectorAll('input, button'))) {
         const r = control.getBoundingClientRect();
         if (r.height > 0) out.push({ top: r.top, bottom: r.bottom });
+      }
+      // Descendants only. `retail` passes the SCROLLER as `root`, and a
+      // scroller that paints would then be one atom as tall as the whole
+      // scrollport — which `clearOf` would walk the tail all the way past.
+      // `quantise` adds the straddling row's own box itself, where it means
+      // something.
+      for (const box of Array.from(root.querySelectorAll('*'))) {
+        if (!paints(box)) continue;
+        const r = box.getBoundingClientRect();
+        if (r.height > 0 && r.width > 0) out.push({ top: r.top, bottom: r.bottom });
       }
       return out;
     };
@@ -1343,8 +1419,32 @@ export class Menus implements UIRoot {
       }
       if (row === null) { setFold(0); return; }
 
-      const floor = row.getBoundingClientRect().top;
-      const next = edge - Math.max(floor, clearOf(atoms(row), edge, -1));
+      const rowBox = row.getBoundingClientRect();
+      const floor = rowBox.top;
+      // The row's own plate is the coarsest thing the edge may not cut, and it
+      // is the one the previous census left out. With it in, a list of plates
+      // folds to whole rows; a list of bare text still folds to whitespace.
+      //
+      // Its CONTENT box, not its border box, and the difference is a fifth of
+      // the port. Measured at 1366x768 with settings at rest: the un-folded edge
+      // fell at y=666, FLASH INTENSITY ran 564..670 and its note ended at
+      // exactly 666 — so the only thing cut was four pixels of the row's own
+      // bottom padding, and folding the border box away spent 102px of a 516px
+      // port to hide a row that was entirely readable. Against the content box
+      // that straddle does not exist and the fold stays 0. At 1920x1080, where
+      // the note really is below the edge, the same rule still folds — 75px
+      // instead of 81, because the padding is no longer part of the debt.
+      const style = getComputedStyle(row);
+      const inset = (side: 'top' | 'bottom'): number =>
+        Number.parseFloat(style.getPropertyValue(`border-${side}-width`))
+        + Number.parseFloat(style.getPropertyValue(`padding-${side}`));
+      const parts = atoms(row);
+      if (paints(row)) {
+        const top = rowBox.top + inset('top');
+        const bottom = rowBox.bottom - inset('bottom');
+        if (bottom > top) parts.push({ top, bottom });
+      }
+      const next = edge - Math.max(floor, clearOf(parts, edge, -1));
       // A row taller than the scroller itself cannot be folded away without
       // folding the whole list away, so it is left cut.
       setFold(next >= full - 1 ? 0 : next);
@@ -2434,8 +2534,18 @@ export class Menus implements UIRoot {
     return card;
   }
 
+  /**
+   * The `n:` prefix is load-bearing. Every list signature in this class is
+   * compared against a field seeded with `''`, and `[].map(...).join(';')` is
+   * ALSO `''` — so for an empty list the guard never fires, the list is never
+   * written, and the empty state authored two lines below it never reaches the
+   * DOM. That is what left the LOADOUT's SIGILS column a header over 600x700 of
+   * bare plate for the whole first room of every run: `NO SIGILS TAKEN YET`
+   * existed, was reachable, and was never once rendered. Counting first makes
+   * the empty list say `0:` and the guard fire.
+   */
   private static cardSignature(options: readonly CardOption[]): string {
-    let out = '';
+    let out = `${options.length}:`;
     for (const o of options) {
       out += `${o.id}|${o.family}|${o.rarity}|${o.name}|${o.blurb}|${o.detail}|${o.currentStack ?? ''}|${o.cost};`;
     }
@@ -2909,7 +3019,14 @@ export class Menus implements UIRoot {
     if (weapon.usesHeat) {
       rows.push(['HEAT', pct(weapon.heat) + (weapon.overheated ? ' — VENTING' : '')]);
     }
-    rows.push(['ALT-FIRE', `${weapon.altName} · ${weapon.altCost} FLUX`]);
+    // Two rows, not one. `Judgment Fan · 30 FLUX` is three facts in one cell —
+    // a name, a number and its unit — and `.cc-kv__v` carries `overflow-wrap:
+    // anywhere`, so in the LOADOUT's narrow first column it broke after the
+    // number and left FLUX alone and right-aligned on a second line. Every
+    // other row in this grid is one fact, and the cost is the one the alt-fire
+    // is actually read for.
+    rows.push(['ALT-FIRE', weapon.altName]);
+    rows.push(['FLUX COST', String(weapon.altCost)]);
     rows.push(['STATE', weapon.reloadProgress > 0 ? 'RELOADING'
       : weapon.chargeProgress > 0 ? 'CHARGING'
         : weapon.overheated ? 'OVERHEATED' : 'READY']);
@@ -2922,7 +3039,7 @@ export class Menus implements UIRoot {
     const inv = s.inventory;
     if (!inv) return;
 
-    const wSig = inv.weapons.map((w) => `${w.id}:${w.ammoInMag}/${w.magazine}:${w.reserve}:${Math.round(w.heat * 20)}:${w.overheated}:${w.reloadProgress > 0}:${w.chargeProgress > 0}`).join(';');
+    const wSig = `${inv.weapons.length}:` + inv.weapons.map((w) => `${w.id}:${w.ammoInMag}/${w.magazine}:${w.reserve}:${Math.round(w.heat * 20)}:${w.overheated}:${w.reloadProgress > 0}:${w.chargeProgress > 0}`).join(';');
     if (wSig !== this.sigInvWeapons) {
       this.sigInvWeapons = wSig;
       const nodes = inv.weapons.map((weapon) => this.weaponBlock(weapon));
@@ -2930,7 +3047,7 @@ export class Menus implements UIRoot {
       this.rInv.weapons.replaceChildren(...nodes);
     }
 
-    const sSig = inv.sigils.map((g) => `${g.id}:${g.stacks}:${g.rarity}`).join(';');
+    const sSig = `${inv.sigils.length}:` + inv.sigils.map((g) => `${g.id}:${g.stacks}:${g.rarity}`).join(';');
     if (sSig !== this.sigInvSigils) {
       this.sigInvSigils = sSig;
       const families = ['ember', 'static', 'void', 'iron'];
@@ -2958,11 +3075,15 @@ export class Menus implements UIRoot {
         }
         nodes.push(group);
       }
-      if (nodes.length === 0) nodes.push(el('p', 'cc-empty', 'NO SIGILS TAKEN YET'));
+      if (nodes.length === 0) {
+        nodes.push(Menus.emptyBlock('NO SIGILS TAKEN YET',
+          'Every cleared room offers one, and TALLOW sells more. They stack, and'
+          + ' they are sorted here by family: EMBER, STATIC, VOID, IRON.'));
+      }
       this.rInv.sigils.replaceChildren(...nodes);
     }
 
-    const ySig = inv.synergies.map((y) => y.id).join(';');
+    const ySig = `${inv.synergies.length}:` + inv.synergies.map((y) => y.id).join(';');
     if (ySig !== this.sigInvSyn) {
       this.sigInvSyn = ySig;
       const nodes: HTMLElement[] = [];
@@ -2972,7 +3093,11 @@ export class Menus implements UIRoot {
         tag.appendChild(el('span', 'cc-syn__blurb', synergy.blurb));
         nodes.push(tag);
       }
-      if (nodes.length === 0) nodes.push(el('p', 'cc-empty', 'NO SYNERGIES ACTIVE'));
+      if (nodes.length === 0) {
+        nodes.push(Menus.emptyBlock('NO SYNERGIES ACTIVE',
+          'A synergy lights itself the moment the sigils you are carrying cover'
+          + ' everything it asks for. Nothing here is bought.'));
+      }
       this.rInv.syn.replaceChildren(...nodes);
     }
 
@@ -3455,7 +3580,7 @@ export class Menus implements UIRoot {
     setText(this.rHub.morrowText, hub.morrowLine ?? 'Morrow says nothing, which is most of what Morrow says.');
 
     const altarNav: NavItem[] = [];
-    const altarSig = hub.starterChoices
+    const altarSig = `${hub.starterChoices.length}:` + hub.starterChoices
       .map((w) => `${w.id}:${w.locked ? 1 : 0}`).join(';') + `|${hub.selectedStarter}`;
     if (altarSig !== this.sigHubAltar) {
       this.sigHubAltar = altarSig;
@@ -3507,7 +3632,7 @@ export class Menus implements UIRoot {
     }
 
     const metaNav: NavItem[] = [];
-    const metaSig = hub.meta
+    const metaSig = `${hub.meta.length}:` + hub.meta
       .map((m) => `${m.id}:${m.rank}/${m.ranks}:${m.cost}:${m.affordable ? 1 : 0}:${m.locked ? 1 : 0}:${m.description}`)
       .join(';');
     if (metaSig !== this.sigHubMeta) {
@@ -3568,14 +3693,18 @@ export class Menus implements UIRoot {
       }
     }
 
-    const historySig = hub.history
+    const historySig = `${hub.history.length}:` + hub.history
       .map((r) => `${r.timestamp}:${r.seed}:${r.victory ? 1 : 0}`).join(';');
     if (historySig !== this.sigHubHistory) {
       this.sigHubHistory = historySig;
       const nodes: HTMLElement[] = [];
       const recent = hub.history.slice(-8).reverse();
       for (const record of recent) nodes.push(Menus.historyRow(record));
-      if (nodes.length === 0) nodes.push(el('p', 'cc-empty', 'THE BOARD IS BLANK'));
+      if (nodes.length === 0) {
+        nodes.push(Menus.emptyBlock('THE BOARD IS BLANK',
+          'Finished runs are posted here, won or lost, with the seed each one'
+          + ' was cut from. Yours is the next one on it.'));
+      }
       this.rHub.historyList.replaceChildren(...nodes);
     }
 

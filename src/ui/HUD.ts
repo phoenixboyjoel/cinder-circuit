@@ -481,12 +481,31 @@ export class HUD {
     };
   }
 
+  /**
+   * The boss plate: two rows, not four.
+   *
+   * It used to be a centred column of NAME / TITLE / track / PHASE, which came
+   * to 56 texels — 168px at 1920x1080, 15.6% of the screen's height — of opaque
+   * plate hung across the top of the arena. Measured by tools/hud-occlusion.mjs
+   * on that build, it covered 35.2% of the Hollow Sun on the average of a fight
+   * and 86.5% at the worst sample, and it was over some part of the boss in
+   * 12 of 12 samples.
+   *
+   * Nothing is dropped. The four rows are folded into two: the name and the
+   * epithet share the first, the health track and the phase readout share the
+   * second. Height is the only lever that matters here — the same tool scored
+   * counterfactual plates and narrowing did nothing at all, because all three
+   * bosses sit inside the middle 60% of the plate's width.
+   */
   private buildBoss(parent: HTMLElement): BossUI {
     const boss = make('div', 'cc-boss', parent);
-    const name = cell('div', 'cc-boss-name', boss);
-    const title = cell('div', 'cc-boss-title', boss);
 
-    const track = make('div', 'cc-track cc-boss-track', boss);
+    const head = make('div', 'cc-boss-head', boss);
+    const name = cell('div', 'cc-boss-name', head);
+    const title = cell('div', 'cc-boss-title', head);
+
+    const bar = make('div', 'cc-boss-bar', boss);
+    const track = make('div', 'cc-track cc-boss-track', bar);
     const fill = cell('div', 'cc-fill cc-boss-fill', track);
     const segsWrap = make('div', 'cc-boss-segs', track);
     const segs: Cell[] = [];
@@ -494,7 +513,7 @@ export class HUD {
       segs.push(new Cell(make('div', 'cc-boss-seg', segsWrap)));
     }
 
-    const phase = cell('div', 'cc-boss-phase', boss);
+    const phase = cell('div', 'cc-boss-phase', bar);
     return { root: new Cell(boss), name, title, fill, segs, phase };
   }
 
@@ -768,7 +787,20 @@ export class HUD {
     // every modal panel, because the HUD keeps rendering beneath an open menu.
     // Both cases are suppression, not completion: the row stays in the snapshot
     // and comes back the moment the boss is down or the panel closes.
-    if (!this.tutRoot.show(n > 0 && !menuOpen && hud.boss === null)) return;
+    //
+    // AND NOT IN THE HUB, for the same reason one layer out. `tutorialActive`
+    // is set by startNewRun and cleared by finishing the list or reaching the
+    // fifth room, and `enterHub` does not touch it — so a player who dies with
+    // the list unfinished walks back into the lantern with a seven-row panel
+    // over it. Measured by tools/hud-occlusion.mjs on the shipped build: the
+    // panel covered 100% of the RECORDS sign at five of the nine captured
+    // viewports and 80.9% of the ARMOURY prop at 1280x1024. The rows it draws
+    // are `Fire on the marked husk`, `Reload before the door` and `Dash through
+    // the gap`; there is no husk, no door and no gap in the hub, so the panel
+    // was both covering the room's own signage and teaching verbs the room
+    // cannot exercise. `inRun` is the snapshot's own name for "the screen is a
+    // run and not the hub".
+    if (!this.tutRoot.show(n > 0 && hud.inRun && !menuOpen && hud.boss === null)) return;
     for (let i = 0; i < MAX_TUTORIAL; i++) {
       const row = this.tuts[i];
       if (!row.root.show(i < n)) continue;

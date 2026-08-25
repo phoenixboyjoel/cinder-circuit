@@ -16,3 +16,7 @@ docs/screenshots/*.png
 # never checked in, leaving its baseline unreproducible. The images those tools
 # printed are not worth 3 MB.
 tools/_scratch/
+
+# Agent scratch: probe output and evidence crops, regenerated on demand.
+docs/screenshots/_scratch/
+.mt/

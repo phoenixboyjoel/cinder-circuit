@@ -533,34 +533,95 @@ async function uiSweep(results) {
       problems.push(`${vp.name}: UI box ${box} texels is under the 640x360 floor`);
     }
 
-    // The hub's four panels open on proximity to a station, and there is no
-    // debug hook that opens one - so a sweep that only calls `hub()` measures
-    // the hub with every panel closed, which is 4 text leaves and none of the
-    // three lists. `is-open` is exactly the class the game itself toggles, so
-    // setting it here reaches the same state a player standing at the station
-    // sees. One at a time, because they are absolutely positioned and would
-    // otherwise overlap in the shot.
+    // THE THREE HUB-STATION SHOTS USED TO CAPTURE THE PLAIN HUB.
     //
-    // NEEDS OWNER: `debugApi.openHubPanel(name)` in src/game/Game.ts would let
-    // this go through the real path instead of the class, the way every other
-    // entry in this list does.
+    // They toggled the `is-open` class on the panel directly. That class is
+    // written EVERY FRAME by Menus.updateHub from `snapshot.hub.activeStation`,
+    // which Game.stepHub sets from the player's distance to the station — so
+    // the class was set here and cleared by the next tick of the game, roughly
+    // 16ms later, and 900ms after that the screenshot was taken. All 27 shots
+    // (three screens x nine viewports) were the plain hub: measured on the
+    // shipped files, ui-1920x1080-hub-station.png and ui-1920x1080-hub-altar.png
+    // are the same screen and differ only by animated flame. The meta-upgrade
+    // altar, the entire between-runs progression surface, was unrepresented at
+    // every viewport and no critic pass had ever seen it.
     //
-    // Takes the class as an ARGUMENT and not from a closure: page.evaluate
-    // serialises the function and runs it in the page, where nothing this file
-    // declared exists. A closure over `cls` threw `ReferenceError: cls is not
-    // defined` on the first hub screen of the first viewport and took the whole
-    // sweep down with it.
-    const hubPanel = (cls) => {
-      window.__cinder.debugApi.hub();
-      for (const el of document.querySelectorAll('.cc-hub__panel')) {
-        el.classList.toggle('is-open', el.classList.contains(cls));
-      }
+    // The fix is to reach the state the way a player does: walk to the station.
+    // `debugApi.steerTo` cannot do it — `debugMove` is read in `stepRun` and
+    // NOT in `stepHub`, so steering is inert in the hub, which is presumably why
+    // the class shortcut existed at all. So this presses the movement keys, the
+    // same events a keyboard produces, and follows `debugApi.pathTo`'s walkable
+    // waypoints rather than a straight line, because the hub has pillars in it.
+    // It then WAITS FOR THE GAME to open the panel and fails the sweep if it
+    // never does, so this can never silently go back to shooting the plain hub.
+    const STATION_ORDER = ['altar', 'upgrades', 'history', 'morrow', 'dummy'];
+    const STATION_PANEL = {
+      altar: '.cc-hub__altar',
+      upgrades: '.cc-hub__upgrades',
+      history: '.cc-hub__history',
+      morrow: '.cc-hub__morrow',
+      dummy: '.cc-hub__dummy',
     };
+    const MOVE_KEYS = { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD' };
+
+    async function walkToStation(page, id) {
+      const held = new Set();
+      const release = async () => {
+        for (const k of held) await page.keyboard.up(k);
+        held.clear();
+      };
+      const hold = async (want) => {
+        for (const k of held) if (!want.has(k)) await page.keyboard.up(k);
+        for (const k of want) if (!held.has(k)) await page.keyboard.down(k);
+        held.clear();
+        for (const k of want) held.add(k);
+      };
+      await page.evaluate(() => window.__cinder.debugApi.hub());
+      await settle(page, 600);
+      // 5 seconds of walking at 80ms a step. The hub is 26x18 units and the
+      // player crosses it in about two.
+      for (let step = 0; step < 62; step++) {
+        const st = await page.evaluate(([i, sel]) => {
+          const g = window.__cinder;
+          const anchors = g.debugApi.lightAnchors();
+          const a = anchors[i];
+          if (!a) return { missing: true };
+          const p = g.world.player;
+          // The first waypoint that is far enough away to give a direction.
+          const path = g.debugApi.pathTo(a.x, a.y);
+          const wp = path.find((w) => Math.hypot(w.x - p.x, w.y - p.y) > 0.45)
+            ?? { x: a.x, y: a.y };
+          const el = document.querySelector(sel);
+          return {
+            dx: wp.x - p.x,
+            dy: wp.y - p.y,
+            dist: Math.hypot(a.x - p.x, a.y - p.y),
+            open: el ? el.classList.contains('is-open') : false,
+          };
+        }, [STATION_ORDER.indexOf(id), STATION_PANEL[id]]);
+        if (st.missing) { await release(); return 'no such station anchor'; }
+        if (st.open) { await release(); return null; }
+        const want = new Set();
+        if (st.dx > 0.2) want.add(MOVE_KEYS.right);
+        if (st.dx < -0.2) want.add(MOVE_KEYS.left);
+        if (st.dy > 0.2) want.add(MOVE_KEYS.down);
+        if (st.dy < -0.2) want.add(MOVE_KEYS.up);
+        await hold(want);
+        await settle(page, 80);
+      }
+      await release();
+      const why = await page.evaluate((sel) => {
+        const el = document.querySelector(sel);
+        return el ? (el.classList.contains('is-open') ? 'open' : 'closed') : 'no panel element';
+      }, STATION_PANEL[id]);
+      return why === 'open' ? null : `never opened (${why})`;
+    }
+
     const screens = [
       ['hub', () => window.__cinder.debugApi.hub()],
-      ['hub-altar', hubPanel, 'cc-hub__altar'],
-      ['hub-station', hubPanel, 'cc-hub__upgrades'],
-      ['hub-board', hubPanel, 'cc-hub__history'],
+      ['hub-altar', 'walk:altar'],
+      ['hub-station', 'walk:upgrades'],
+      ['hub-board', 'walk:history'],
       ['inventory', () => window.__cinder.debugApi.openOverlay('inventory')],
       ['pause', () => window.__cinder.debugApi.openOverlay('pause')],
       ['settings', () => window.__cinder.debugApi.openOverlay('settings')],
@@ -577,7 +638,18 @@ async function uiSweep(results) {
       // Caught rather than thrown: a screen that will not open is one problem
       // to report, not a reason to abandon the eight viewports after it.
       try {
-        await page.evaluate(open, arg);
+        if (typeof open === 'string' && open.startsWith('walk:')) {
+          const failure = await walkToStation(page, open.slice(5));
+          if (failure) {
+            // NOT a `continue`. A hub-station shot that failed to reach its
+            // station is the exact defect this rig had for its whole life, and
+            // it has to be reported AND the shot still taken, so the failure is
+            // visible in the file as well as in the report.
+            problems.push(`${vp.name} ${name}: never reached the station — ${failure}`);
+          }
+        } else {
+          await page.evaluate(open, arg);
+        }
       } catch (e) {
         problems.push(`${vp.name} ${name}: could not be opened — ${e.message.split('\n')[0]}`);
         continue;
@@ -602,13 +674,11 @@ async function uiSweep(results) {
           + ` scroll affordance — ${r.silent.slice(0, 3).join('; ')}`,
         );
       }
-      // The hub is a screen, not an overlay, so it is left behind rather than
-      // closed; every other entry here closes cleanly.
-      if (name.startsWith('hub')) {
-        await page.evaluate(() => {
-          for (const p of document.querySelectorAll('.cc-hub__panel')) p.classList.remove('is-open');
-        });
-      }
+      // Nothing to close between hub shots any more: the panels are opened by
+      // the player standing at a station, so walking to the next one closes the
+      // last one through the same code that opened it. Clearing the class here
+      // would only be undone by the next frame anyway, which is the bug this
+      // whole section existed to carry.
       if (name === 'hub-board') await api(page, 'startRun', 'CINDER-TEST-01');
       await api(page, 'closeAllOverlays');
       await settle(page, 250);

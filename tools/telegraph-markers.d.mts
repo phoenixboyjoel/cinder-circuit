@@ -13,11 +13,13 @@ export interface Marker {
   /** Outer radius, in world units. */
   r: number;
   /** Which of the four declaration shapes this row measures. */
-  shape: 'disc' | 'annulus' | 'edge' | 'cone';
+  shape: 'disc' | 'annulus' | 'edge' | 'cone' | 'line';
   /** Inner radius, for an annulus. Absent means zero. */
   inner?: number;
   /** Half-angle in radians, for a cone. */
   arc?: number;
+  /** Half-width, for a line. `r` is that line's LENGTH. */
+  width?: number;
   /** Enemy id to spawn as the marker's owner, when a boss is the wrong body. */
   on?: string;
   /** `'arena'` for a marker centred somewhere other than its owner. */

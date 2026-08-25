@@ -42,7 +42,7 @@ import { TELEGRAPH_RING_SPAN } from '../art/sprites/environment.ts';
  * dark rim — so about 3 internal pixels of ink, which is the same apparent
  * stroke the three dashed ring variants are authored to deliver.
  */
-const CONE_STROKE = 0.2;
+export const CONE_STROKE = 0.2;
 
 /**
  * The dark half of a boundary stroke.
@@ -163,6 +163,89 @@ const CHARACTER_EXPOSURE: Record<DistrictId, number> = {
 
 /** Near-black, but not pure black, so the outline still reads over a pit. */
 const OUTLINE_TINT = OUTLINE;
+
+/**
+ * The player's priority pool: the lamp he already carries, turned up when the
+ * ground around him fills with hostile fire.
+ *
+ * WHAT THE DEFECT ACTUALLY IS. Critic pass 15 filed this as "in the stress
+ * frame ~250 projectiles form a torus and the player is ENTIRELY OCCLUDED".
+ * Two of those three claims do not survive an instrument.
+ *
+ *   - He is not occluded. `playerLayer` is renderOrder 24 and `bullets` is 22,
+ *     and tools/player-salience.mjs measures the consequence rather than the
+ *     ordering: with 250 hostile bullets standing in an annulus around him he
+ *     keeps 99.6-99.9% of the pixels he owns in an empty arena. Nothing is
+ *     drawn over him. The hole in the ring is not where he is hiding; it is
+ *     where he is standing, drawn on top of everything, and still not found.
+ *   - 250 is not a number this game produces. tools/_p33_density.mjs sampled
+ *     every animation frame of 22 seconds in each of three boss arenas and
+ *     three combat rooms: hostile projectiles within 3.2 units of the player
+ *     run p90 = 8 / 1 / 4 and max = 13 / 16 / 8 in the boss fights and 0 / 3 / 1
+ *     in the combat rooms. The stress capture is `stressProjectiles(260)`, a
+ *     projectile-cap test the capture rig fires on purpose.
+ *
+ * What IS true, and is true in every frame rather than only in the stress one,
+ * is the third claim. Measured against the same low-frequency background field
+ * and the same WCAG convention decor-salience.mjs uses for floor decoration,
+ * the player reads 1.62-1.67:1 while ONE hostile bullet in the same frame
+ * reads 2.38-2.84:1, and only 2.1-5.5% of the pixels competing for the eye
+ * within 260px of him are him.
+ *
+ * WHY THE GROUND AND NOT THE CHARACTER. Three treatments were built and
+ * measured before this one:
+ *
+ *   - Eight ceramic offset copies outside his dark outline. It made the number
+ *     WORSE (playerMean 1.66 -> 1.64 in the ossuary) and the frame worse still.
+ *     The shader tints an offset copy by its own texel's luminance
+ *     (`base = mix(tex.rgb, vTint.rgb * texLuma, ...)`, SpriteBatch FRAG), the
+ *     outermost band of any offset copy comes from the sprite's EDGE texels,
+ *     and the Runner's edge texels are his own baked near-black outline ring.
+ *     A bright tint on that band cannot produce a bright band: it produced a
+ *     thick black one. No outline-copy treatment on this sprite can be light.
+ *   - Brightening the character. figure-ground.mjs gates the darkest 70% of his
+ *     pixels against the ground he stands on at 1.45:1 in ONE direction, the
+ *     direction is darker, and the chapel ships 1.69:1. Brightening him walks
+ *     that toward 1.
+ *   - Darkening the ground under him, which is the option the brief suggested.
+ *     Same table, opposite sign: he is DARKER than his floor in all three
+ *     districts (silhouette/ground 0.59 / 0.19 / 0.26), so darkening the floor
+ *     under him closes the gap rather than opening it.
+ *
+ * That leaves brightening the ground AROUND him, which opens the same gap the
+ * gate already measures, adds no pixel to his silhouette, and is a thing this
+ * renderer already claims to do: collectLights puts a 0xffb877 lamp on the
+ * player "so they are never lost in the dark", and this is that lamp with a
+ * floor under it.
+ *
+ * WHERE THE KNEE COMES FROM. The density table above, not a guess. Four is
+ * above the busiest combat room's maximum of three, so the pool never opens
+ * outside a barrage.
+ *
+ * WHY THE RADIUS IS 2.4 AND NOT 3.2. tools/decor-salience.mjs spawns a fixed
+ * ring of 24 hostile bullets at EXACTLY 2.6 units from the player and defines
+ * its projectile population as "the pixels that changed when those 24 were
+ * removed". Any player treatment that switched on with them would put the
+ * player's own pixels into that population and quietly corrupt the number that
+ * tool gates. Counting only inside 2.4 units keeps that probe on the far side
+ * of the knee, at a count of zero. If either constant moves they must move
+ * together, and decor-salience's own projPx is the check.
+ */
+const PRIORITY_RADIUS = 2.4;
+const PRIORITY_KNEE = 4;
+const PRIORITY_FULL = 12;
+
+/** World-unit radius of the pool, and its opacity at full strength. */
+const PRIORITY_POOL_R = 1.7;
+const PRIORITY_POOL_ALPHA = 0.55;
+
+/**
+ * The pool's colour: byte-identical to the point light the player already
+ * carries in collectLights. Deliberately not a new hex, and deliberately not
+ * any of the reserved languages - not TELEGRAPH blue, not SAFE_PULSE, and not
+ * a shape any of them use.
+ */
+const PRIORITY_POOL_TINT = 0xffb877;
 
 /**
  * Per-district correction on the wall-top target, measured against
@@ -622,6 +705,54 @@ export class SceneRenderer {
     }
   }
 
+  /**
+   * Hostile projectiles standing within `PRIORITY_RADIUS` of a point.
+   *
+   * Counted here rather than kept on the player, because it is a presentation
+   * question and nothing in the simulation depends on it. `projectiles.active`
+   * is the same list `drawProjectiles` walks a few lines later and is capped at
+   * 260, so this is bounded work.
+   */
+  private hostilesNear(world: World, x: number, y: number): number {
+    const r2 = PRIORITY_RADIUS * PRIORITY_RADIUS;
+    let n = 0;
+    for (const pr of world.projectiles.active) {
+      if (!pr.active || pr.faction !== 'enemy') continue;
+      if ((pr.x - x) ** 2 + (pr.y - y) ** 2 <= r2) n++;
+    }
+    return n;
+  }
+
+  /**
+   * A pool of the player's own lamp light on the floor under him.
+   *
+   * Pushed into `ground`, the batch the shadows, decals and hazard decals
+   * already share: ground-oriented, so it foreshortens into the same ellipse a
+   * footprint does, unlit, and at renderOrder 1 it is UNDER the bullets and
+   * under the character. Under matters. Over the bullets it would wash out the
+   * wall of shots it exists to let him be found inside; over the character it
+   * would repaint the one figure it exists to reveal.
+   *
+   * `fx_flash` and not one of the ring textures on purpose. A ring on the floor
+   * is the wind-up language - three of them are drawn in every boss pattern -
+   * and the mark that says "you are here" must not be the shape that says
+   * "something is about to happen here".
+   */
+  private pushPriorityPool(x: number, y: number, strength: number): void {
+    const rect = this.assets.atlas.single('fx_flash');
+    const size = PRIORITY_POOL_R * 2;
+    this.ground.push({
+      x, h: 0.03, y,
+      w: size, hh: size,
+      u0: rect.u0, v0: rect.v0, uw: rect.u1 - rect.u0, vh: rect.v1 - rect.v0,
+      rotation: 0, flip: false,
+      tint: PRIORITY_POOL_TINT, tintAmount: 1,
+      emissive: 0.35,
+      alpha: PRIORITY_POOL_ALPHA * strength,
+      anchorX: 0.5, anchorY: 0.5,
+    });
+  }
+
   private drawShadows(world: World): void {
     const s = this.assets.shadow;
     const push = (x: number, y: number, r: number, alpha: number): void => {
@@ -797,8 +928,10 @@ export class SceneRenderer {
    * magnification band and re-authoring them to match would throw that away.
    *
    * SHAPE. One radius cannot describe a cone or an annulus, so the brain now
-   * declares which of the four it means (see Enemy.telegraphShape) and this
-   * draws that. The sizing objection that blocked the previous attempt —
+   * declares which of the FIVE it means (see Enemy.telegraphShape) and this
+   * draws that. The fifth is `line`, a capsule, and it was added because the
+   * Hollow Sun's Shadow Line had no declaration at all: a 24-damage beam
+   * telegraphed by a 0.22-unit spark chain over a 1.78-unit lethal band. The sizing objection that blocked the previous attempt —
    * "an honest marker for FS_VENT_RING of 6.5 is 13 world units across against
    * a view 11.25 units tall" — was an objection to a DISC. The vent ring is an
    * `edge`: its marker is a stroke, and a stroke whose top and bottom leave
@@ -852,6 +985,47 @@ export class SceneRenderer {
       this.strokeArc(ox, oy, reach, e.facing, e.telegraphArc, hazard, alpha, emissive);
       this.strokeRay(ox, oy, reach, e.facing - e.telegraphArc, hazard, alpha, emissive);
       this.strokeRay(ox, oy, reach, e.facing + e.telegraphArc, hazard, alpha, emissive);
+    } else if (e.telegraphShape === 'line') {
+      // A CAPSULE, and the fifth shape this function learned. The Hollow Sun's
+      // Shadow Line damages `distToSegment(...) <= HS_BEAM_WIDTH + p.radius`
+      // and was telegraphed by a chain of ground sparks 0.22 units wide
+      // against a lethal band 1.78 units across. What the player needs is the
+      // pair of RAILS: the beam kills between them and nowhere else, and
+      // which side to leave by is the only decision the marker informs.
+      //
+      // The direction is `vecX/vecY`, the same pair the damage check builds
+      // its segment from, for the reason the cone reads `facing`: the beam
+      // re-aims for the first 71% of its wind-up and a copy would go stale
+      // inside a single frame of it.
+      const len = Math.hypot(e.vecX, e.vecY);
+      if (len > 1e-4) {
+        const ax = e.vecX / len;
+        const ay = e.vecY / len;
+        const angle = Math.atan2(ay, ax);
+        const hw = e.telegraphWidth;
+        // Both rails, then the far cap that closes them. Every one of the
+        // three is a boundary of the region the damage check resolves.
+        this.strokeRay(ox - ay * hw, oy + ax * hw, reach, angle, hazard, alpha, emissive);
+        this.strokeRay(ox + ay * hw, oy - ax * hw, reach, angle, hazard, alpha, emissive);
+        this.strokeRay(
+          ox + ax * reach - ay * hw, oy + ay * reach + ax * hw,
+          hw * 2, angle + Math.PI / 2, hazard, alpha, emissive,
+        );
+        // The timing cue, and it is applied to the WIDTH rather than to the
+        // length. Every other shape closes a ring from 1.55x its radius onto
+        // its boundary; a line's equivalent would be a crossbar sliding from
+        // 20 units down to 18, and the guaranteed view is 20 x 13.91 units of
+        // floor — half-width 10 — so that cue would be off screen in every
+        // frame of every wind-up. Closing the RAILS instead lands on the same
+        // boundary at the same moment and does it along the whole visible
+        // length of the beam: 0.85 units either side down to 0.55, which is
+        // 29 screen pixels of travel on each rail at this camera.
+        const cw = telegraphClosingRadius(hw, t);
+        const closeAlpha = 0.78 + t * 0.20;
+        this.strokeRay(ox - ay * cw, oy + ax * cw, reach, angle, hazard, closeAlpha, 0.9);
+        this.strokeRay(ox + ay * cw, oy - ax * cw, reach, angle, hazard, closeAlpha, 0.9);
+      }
+      return;
     } else {
       this.pushBoundary(ox, oy, reach, hazard, alpha, emissive);
       // The inner edge of an annulus is the ONLY safe ground inside the
@@ -1243,6 +1417,19 @@ export class SceneRenderer {
           },
         );
       }
+    }
+    // The priority pool. Only while he is alive: a corpse does not need to be
+    // found. Pushed from here rather than from drawShadows so that
+    // `hidePlayer` suppresses it - every instrument that isolates the player by
+    // diffing against a frame without him then sees the whole treatment, and a
+    // treatment a measurement cannot see is the failure mode this project has
+    // been bitten by four times.
+    if (p.alive) {
+      const crowd = this.hostilesNear(world, p.x, p.y);
+      const strength = clamp(
+        (crowd - PRIORITY_KNEE) / (PRIORITY_FULL - PRIORITY_KNEE), 0, 1,
+      );
+      if (strength > 0) this.pushPriorityPool(p.x, p.y, strength);
     }
     // Two texels, for the player only. One texel is one pixel at a 640x360
     // internal buffer, which cannot separate a character from a floor whose

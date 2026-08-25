@@ -26,7 +26,8 @@
     "audit:decor": "node tools/decor-salience.mjs",
     "audit:edges": "node tools/edge-rule.mjs",
     "audit:telegraph": "node tools/telegraph-contrast.mjs",
-    "gates": "node tools/layer-audit.mjs && node tools/figure-ground.mjs && node tools/pixel-grid.mjs && node tools/visual-metrics.mjs && node tools/camera-fit.mjs && node tools/offscreen-fire.mjs && node tools/repeat-audit.mjs && node tools/sprite-clip.mjs && node tools/telegraph-contrast.mjs && node tools/decor-salience.mjs && node tools/edge-rule.mjs",
+    "audit:markertruth": "node tools/marker-truth.mjs",
+    "gates": "node tools/layer-audit.mjs && node tools/figure-ground.mjs && node tools/pixel-grid.mjs && node tools/visual-metrics.mjs && node tools/camera-fit.mjs && node tools/offscreen-fire.mjs && node tools/repeat-audit.mjs && node tools/sprite-clip.mjs && node tools/telegraph-contrast.mjs && node tools/marker-truth.mjs && node tools/decor-salience.mjs && node tools/edge-rule.mjs",
     "verify": "npm run test && npm run build && node tools/playthrough.mjs && npm run gates"
   },
   "dependencies": {

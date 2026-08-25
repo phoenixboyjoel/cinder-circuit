@@ -30,6 +30,7 @@ import { buildEffectTexture, TELEGRAPH_RING_SPAN } from '../src/art/sprites/envi
 import { telegraphClosingRadius } from '../src/render/SceneRenderer.ts';
 import { readFileSync } from 'node:fs';
 import { MARKERS } from '../tools/telegraph-markers.mjs';
+import { ATTACKS } from '../tools/marker-truth-attacks.mjs';
 
 function stubWorld(): World {
   const w = new World();
@@ -151,9 +152,20 @@ describe('wind-up markers', () => {
     // A stroke still has to put its NEAR side on screen, or it is a line the
     // player cannot use. The guaranteed view is 20 x 13.91 units of floor, so
     // the nearest edge of any marker has to sit inside half its depth.
-    const strokes = declared.filter((d) => d.shape === 'annulus' || d.shape === 'edge');
+    //
+    // A `line` is a stroke too, and the most extreme one in the game: the
+    // Shadow Line is 18 units long against a 20-unit view. Its near edge is
+    // not its length — it is the RAIL, which stands `width` from the enemy's
+    // own body and runs the whole way out. That is exactly the distinction
+    // the shape split bought: an 18-unit disc would be a full-screen wash and
+    // an 18-unit pair of rails is two lines the player is standing between.
+    const strokes = declared.filter(
+      (d) => d.shape === 'annulus' || d.shape === 'edge' || d.shape === 'line',
+    );
+    const nearEdge = (d: { shape: string; inner: number; max: number; width: number }): number => (
+      d.shape === 'line' ? d.width : (d.inner > 0 ? d.inner : d.max));
     expect(
-      strokes.filter((d) => (d.inner > 0 ? d.inner : d.max) > 6.9).map((d) => d.site),
+      strokes.filter((d) => nearEdge(d) > 6.9).map((d) => d.site),
       `a stroke whose near edge is off screen says nothing: ${JSON.stringify(strokes)}`,
     ).toEqual([]);
   });
@@ -166,6 +178,21 @@ describe('wind-up markers', () => {
     for (const a of annuli) {
       expect(a.inner, `${a.site} inner edge`).toBeGreaterThan(0);
       expect(a.inner, `${a.site} inner edge must be inside the outer one`).toBeLessThan(a.max);
+    }
+  });
+
+  it('a line declares a width, and a width narrower than its own length', () => {
+    // A capsule's size is TWO numbers and that is the whole reason the shape
+    // exists. A line with no width is a zero-area segment that damages a band
+    // 1.78 units across, which is the defect the Shadow Line shipped with for
+    // four rounds: `drawLine(..., 0.22)` against `HS_BEAM_WIDTH + p.radius`.
+    // A line whose half-width exceeds its length is a disc wearing the wrong
+    // name, the same failure `an annulus declares an inner edge` catches.
+    const lines = collectDeclarations().filter((d) => d.shape === 'line');
+    expect(lines.length, "the Hollow Sun's beam is a line and must be found").toBeGreaterThan(0);
+    for (const l of lines) {
+      expect(l.width, `${l.site} half-width`).toBeGreaterThan(0);
+      expect(l.width, `${l.site} half-width must be inside its own length`).toBeLessThan(l.max);
     }
   });
 
@@ -191,8 +218,9 @@ describe('wind-up markers', () => {
       'cone:bosses.ts:BW_SLAM_RADIUS',
       'disc:advanced.ts:saintRadius(e)',
       'disc:bosses.ts:HS_SPIRAL_MARK',
-      'edge:bosses.ts:BW_RING_R1',
+      'edge:bosses.ts:BW_RING_R0',
       'edge:standard.ts:SPIT_MARK',
+      'line:bosses.ts:HS_BEAM_LEN',
     ]);
   });
 
@@ -218,11 +246,15 @@ describe('wind-up markers', () => {
     // Compared on (shape, outer, inner) rather than on the prose `from` field,
     // because that field is documentation and would make the test assert its
     // own comments.
-    const key = (shape: string, outer: number, inner: number): string =>
-      `${shape}:${outer}:${inner}`;
-    const declaredKeys = new Set(declared.map((d) => key(d.shape, d.max, d.inner)));
+    // WIDTH is part of the key, not just the radii. Without it a line at
+    // 18 x 0.55 and a line at 18 x 0.19 are the same row to this check, and
+    // 0.19 is exactly what `holdTelegraph` would fall back to for a shape
+    // whose size is two numbers.
+    const key = (shape: string, outer: number, inner: number, width: number): string =>
+      `${shape}:${outer}:${inner}:${width}`;
+    const declaredKeys = new Set(declared.map((d) => key(d.shape, d.max, d.inner, d.width)));
     const measuredKeys = new Set(
-      measured.map((m) => key(m.shape, m.r, m.inner ?? 0)),
+      measured.map((m) => key(m.shape, m.r, m.inner ?? 0, m.width ?? 0)),
     );
 
     const notMeasured = [...declaredKeys].filter((k) => !measuredKeys.has(k));
@@ -236,6 +268,50 @@ describe('wind-up markers', () => {
       notDeclared,
       `the gate measures these and no brain declares them: ${notDeclared.join(', ')}`,
     ).toEqual([]);
+  });
+
+  it('the damage instrument drives every wind-up the game declares', () => {
+    // The same cross-check `the gate measures the markers the game actually
+    // declares` runs on `telegraph-markers.mjs`, applied to the other
+    // instrument — and it is here for the same reason. `tools/marker-truth.mjs`
+    // is the only thing in the project that compares a declaration to the
+    // DAMAGE CHECK that resolves it, and it drives a hand-written table of
+    // attacks. A table like that is one edit away from describing a wind-up
+    // the game no longer has, or from missing one it just gained, and it would
+    // stay green either way: the tool would drive seven attacks, pass, and
+    // report nothing about the eighth.
+    //
+    // That is trap 7's third form and this project has now paid for it four
+    // times. Compared on (shape, outer, inner, width), never on the prose
+    // `note`, so the test cannot end up asserting its own comments.
+    const declared = collectDeclarations();
+    const key = (shape: string, outer: number, inner: number, width: number): string =>
+      `${shape}:${outer}:${inner}:${width}`;
+    const declaredKeys = new Set(declared.map((d) => key(d.shape, d.max, d.inner, d.width)));
+    const drivenKeys = new Set(ATTACKS.map(
+      (a) => key(a.declares.shape, a.declares.r, a.declares.inner ?? 0, a.declares.width ?? 0),
+    ));
+
+    const notDriven = [...declaredKeys].filter((k) => !drivenKeys.has(k));
+    expect(
+      notDriven,
+      `a brain declares these and marker-truth never fires them: ${notDriven.join(', ')}`,
+    ).toEqual([]);
+
+    const notDeclared = [...drivenKeys].filter((k) => !declaredKeys.has(k));
+    expect(
+      notDeclared,
+      `marker-truth drives these and no brain declares them: ${notDeclared.join(', ')}`,
+    ).toEqual([]);
+
+    // And every row names a district the game has and a class the tool knows,
+    // because a typo in either is a row that silently never runs.
+    for (const a of ATTACKS) {
+      expect(['chapel', 'foundry', 'ossuary'], `${a.key} district`).toContain(a.district);
+      expect(['contact', 'emitter'], `${a.key} truth`).toContain(a.truth);
+      expect(a.labels.length + (a.kinds?.length ?? 0), `${a.key} matches no damage`)
+        .toBeGreaterThan(0);
+    }
   });
 
   it('every boss is small enough that a body-derived fallback is conservative', () => {
@@ -328,18 +404,28 @@ describe('the marker geometry the declaration is drawn with', () => {
     // half-width from t = 0.15 onward; uncapped it opens at 13.18, which is
     // 3.2 units off the side of the frame and off the top and bottom by more,
     // for the whole first third of the wind-up.
+    //
+    // A `line` is in this population at its WIDTH rather than its length, and
+    // that is not an exemption: `drawTelegraph` closes a line's RAILS rather
+    // than putting a crossbar at 1.55x its length. The reason is a
+    // measurement — the Shadow Line is 18 units long and the guaranteed view
+    // is 20 x 13.91 units of floor, half-width 10, so a crossbar closing from
+    // 20 units onto 18 would be off screen in every frame of every wind-up.
+    // Closing the rails lands on the same boundary at the same moment and
+    // does it along the whole visible length of the beam.
     const MAX_OVERSHOOT = 2;
     for (const d of collectDeclarations()) {
-      const opening = telegraphClosingRadius(d.max, 0);
+      const size = d.shape === 'line' ? d.width : d.max;
+      const opening = telegraphClosingRadius(size, 0);
       expect(
-        opening - d.max,
-        `${d.site} opens ${(opening - d.max).toFixed(2)} units outside its own boundary`,
+        opening - size,
+        `${d.site} opens ${(opening - size).toFixed(2)} units outside its own boundary`,
       ).toBeLessThanOrEqual(MAX_OVERSHOOT + 1e-9);
       // It still OPENS outside the boundary — a closing ring that starts on
       // the boundary carries no timing at all — and it still LANDS on it.
-      expect(opening, `${d.site} must open outside its own boundary`).toBeGreaterThan(d.max);
-      expect(telegraphClosingRadius(d.max, 1), `${d.site} lands on the strike`)
-        .toBeCloseTo(d.max, 6);
+      expect(opening, `${d.site} must open outside its own boundary`).toBeGreaterThan(size);
+      expect(telegraphClosingRadius(size, 1), `${d.site} lands on the strike`)
+        .toBeCloseTo(size, 6);
     }
     // And the cap is a cap, not a rescale: every marker small enough that it
     // was never a problem opens exactly where it always did, at 1.55x.
@@ -368,7 +454,19 @@ describe('the marker geometry the declaration is drawn with', () => {
         : closing < 4 ? 'telegraph_circle_mid'
           : 'telegraph_circle');
     const worst: Array<{ site: string; closing: number; pxPerTexel: number }> = [];
-    for (const d of collectDeclarations()) {
+    // A `line` draws no ring at all — its boundary is two rails of
+    // `fx_telegraph_dash` and its timing cue is those rails closing — so it is
+    // not in this population. The exclusion is ASSERTED rather than filtered
+    // quietly, because a population that silently drops a case is the exact
+    // failure this file exists to prevent and the one this project has now
+    // hit four times.
+    const all = collectDeclarations();
+    const ringed = all.filter((d) => d.shape !== 'line');
+    expect(
+      all.filter((d) => !ringed.includes(d)).map((d) => d.shape),
+      'the only declarations excluded from the ring check may be lines',
+    ).toEqual(all.filter((d) => d.shape === 'line').map(() => 'line'));
+    for (const d of ringed) {
       for (const f of [1, 1.15, 1.3, 1.45, 1.55]) {
         const closing = d.max * f;
         const key = pick(closing);
@@ -391,10 +489,12 @@ describe('the marker geometry the declaration is drawn with', () => {
  * from WHICH call was made, which is the point of there being four of them.
  */
 function collectDeclarations(): Array<{
-  site: string; shape: string; max: number; inner: number; arc: number;
+  site: string; shape: string; max: number; inner: number; arc: number; width: number;
 }> {
   const dir = new URL('../src/entities/brains/', import.meta.url);
-  const out: Array<{ site: string; shape: string; max: number; inner: number; arc: number }> = [];
+  const out: Array<{
+    site: string; shape: string; max: number; inner: number; arc: number; width: number;
+  }> = [];
   const biggestRadius = Math.max(
     ...Object.values(ENEMIES).map((d) => d.radius),
     ...Object.values(BOSSES).map((d) => d.radius),
@@ -454,16 +554,33 @@ function collectDeclarations(): Array<{
       return found;
     };
     for (const a of callsTo('warnDisc')) {
-      out.push({ site: `${file}:${a[1]}`, shape: 'disc', max: value(a[1]), inner: 0, arc: 0 });
+      out.push({
+        site: `${file}:${a[1]}`, shape: 'disc', max: value(a[1]), inner: 0, arc: 0, width: 0,
+      });
     }
     for (const a of callsTo('warnEdge')) {
-      out.push({ site: `${file}:${a[1]}`, shape: 'edge', max: value(a[1]), inner: 0, arc: 0 });
+      out.push({
+        site: `${file}:${a[1]}`, shape: 'edge', max: value(a[1]), inner: 0, arc: 0, width: 0,
+      });
+    }
+    // `warnLine(e, length, halfWidth, ...)` - the capsule. Its SIZE is two
+    // numbers, not one, and that is the whole reason the shape had to exist:
+    // the Hollow Sun's beam is 18 units long and 0.55 half-wide and there is
+    // no radius that says so, which is why it went four rounds declaring
+    // nothing at all while every other wind-up in the game was measured.
+    for (const a of callsTo('warnLine')) {
+      out.push({
+        site: `${file}:${a[1]}`, shape: 'line', max: value(a[1]), inner: 0, arc: 0,
+        width: value(a[2]),
+      });
     }
     // `warnEdgeAt(e, x, y, radius, ...)` — the anchored form. Its radius is the
     // fourth argument, and a scan that only knew the three-argument shape would
     // silently drop the biggest marker in the game the moment it was anchored.
     for (const a of callsTo('warnEdgeAt')) {
-      out.push({ site: `${file}:${a[3]}`, shape: 'edge', max: value(a[3]), inner: 0, arc: 0 });
+      out.push({
+        site: `${file}:${a[3]}`, shape: 'edge', max: value(a[3]), inner: 0, arc: 0, width: 0,
+      });
     }
     // `warnAnnulusAt(e, x, y, inner, outer, ...)` — the anchored annulus, whose
     // inner and outer are the fourth and fifth arguments. Added when the
@@ -473,16 +590,19 @@ function collectDeclarations(): Array<{
     for (const a of callsTo('warnAnnulusAt')) {
       out.push({
         site: `${file}:${a[4]}`, shape: 'annulus', max: value(a[4]), inner: value(a[3]), arc: 0,
+        width: 0,
       });
     }
     for (const a of callsTo('warnAnnulus')) {
       out.push({
         site: `${file}:${a[2]}`, shape: 'annulus', max: value(a[2]), inner: value(a[1]), arc: 0,
+        width: 0,
       });
     }
     for (const a of callsTo('warnCone')) {
       out.push({
         site: `${file}:${a[1]}`, shape: 'cone', max: value(a[1]), inner: 0, arc: value(a[2]),
+        width: 0,
       });
     }
   }

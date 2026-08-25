@@ -16,7 +16,7 @@ import { PRNG, makeRandomSeedString } from '../core/PRNG.ts';
 import { PixelPipeline } from '../render/PixelPipeline.ts';
 import { CameraRig, CAMERA_PITCH_DEG } from '../render/CameraRig.ts';
 import {
-  SceneRenderer, telegraphClosingRadius, type PropInstance,
+  SceneRenderer, telegraphClosingRadius, CONE_STROKE, type PropInstance,
 } from '../render/SceneRenderer.ts';
 import { buildAssets, type Assets } from '../render/Assets.ts';
 import { installIconStyles } from '../render/IconSheet.ts';
@@ -25,6 +25,8 @@ import { RunState, REWARD_COLOR, type CardOffer } from './RunState.ts';
 import { generateRoute } from '../world/RouteGenerator.ts';
 import { parseTemplate, doorSpawnPoint, doorInnerTile } from '../world/RoomGenerator.ts';
 import { templateById, HUB_TEMPLATE_ID } from '../world/templates/index.ts';
+import { HUB_DECOR } from '../world/templates/special.ts';
+import { NPC_HEIGHT_UNITS, type NpcStationKind } from '../art/sprites/npc.ts';
 import { planEncounter } from './Director.ts';
 import { makeWeaponInstance, PLAYER_BASE } from '../entities/Player.ts';
 import { getBossBrain } from '../entities/brains/bosses.ts';
@@ -80,7 +82,13 @@ interface ActiveDoor {
 }
 
 interface HubStation {
-  id: 'altar' | 'upgrades' | 'history' | 'morrow' | 'dummy';
+  /**
+   * Imported rather than restated. npc.ts declared the same five literals and
+   * asked in its own comment for this file to take the type instead of copying
+   * it — two lists that must agree and cannot be checked is how a mistyped
+   * atlas key becomes a station that silently draws a 1x1 magenta frame.
+   */
+  id: NpcStationKind;
   x: number;
   y: number;
 }
@@ -112,6 +120,32 @@ export class Game {
   private entryDoorIndex = 0;
   private hubStations: HubStation[] = [];
   private activeStation: HubStation['id'] | null = null;
+  /**
+   * How far into the hub's own light the frame currently is, 0..1.
+   *
+   * Eased rather than switched, so walking out of the Lantern into district
+   * one is a change of light the player watches happen rather than a cut. See
+   * HUB_GRADE below for what it drives and for the measurements.
+   */
+  private hubLight = 0;
+  /**
+   * The character exposure `setDistrict` last installed for this room.
+   *
+   * Read back off the renderer rather than restated here, so CHARACTER_EXPOSURE
+   * stays the single source of that number and the hub's lift is expressed as a
+   * multiple of whatever the district decided.
+   */
+  private baseCharacterExposure = 1;
+  /**
+   * One HUB_DECOR position suppressed for the frame, for the visibility probe.
+   *
+   * Keyed by POSITION and not by index. The list it filters is the same array
+   * `drawHubLabels` iterates, so a probe that walks `debugApi.hubDecor()` is
+   * walking the drawn population rather than a copy of it — which is the whole
+   * point, and is why this is not an index into a list a caller could get out
+   * of step with.
+   */
+  private hiddenDecor: { x: number; y: number } | null = null;
   private pendingSpawns: Array<{ entry: ReturnType<typeof planEncounter>['entries'][number]; timer: number }> = [];
   private roomState: 'entering' | 'combat' | 'cleared' | 'hub' | 'shop' = 'entering';
   private roomTimer = 0;
@@ -661,6 +695,10 @@ export class Game {
 
   private loadRoomVisuals(room: RoomInstance, district: DistrictId): void {
     this.scene.setDistrict(district);
+    // setDistrict has just installed CHARACTER_EXPOSURE for this district;
+    // read it back before applyHubLight starts scaling it, or the hub's lift
+    // compounds on itself every frame.
+    this.baseCharacterExposure = this.scene.characterExposure;
     const rng = new PRNG(room.seed ^ 0x1f3d);
     const props: PropInstance[] = [];
     // Light anchors become the district's signature light-emitting prop.
@@ -690,11 +728,34 @@ export class Game {
       }
     }
     rng.shuffle(candidates);
-    const scatter = district === 'chapel'
-      ? ['candle', 'rubble', 'banner', 'skull']
-      : district === 'foundry'
-        ? ['pipe', 'rubble', 'vat', 'chain']
-        : ['rubble', 'skull', 'arch', 'chain'];
+    // THE HUB DOES NOT GET THE DISTRICT'S RUIN VOCABULARY.
+    //
+    // This is the second half of "the hub reads as district one", and it is the
+    // half that is not about colour at all. The chapel's scatter is a ruin set —
+    // rubble piles and skulls, the things a room has when nobody has been in it
+    // for a long time — and the hub was drawing from exactly that list, so the
+    // safe room the player returns to was dressed with the same debris as the
+    // room they were just fighting in. Measured on the shipped build: the hub
+    // frame carried 9 rubble piles and 4 skulls.
+    //
+    // A hub hangs things instead: `banner` is cloth on a wall, `candle` is a
+    // light somebody lit, `chain` is what the pot over the hearth hangs from.
+    // All three are thin or small, which is the other half of the choice — the
+    // furniture that carries this room's mass is HUB_DECOR, authored and placed,
+    // and a scatter that also carried mass would bury it.
+    //
+    // `vat` was tried here and in the cover slot and is wrong, which is worth
+    // recording because it is the obvious pick for "a room that stores things":
+    // the chapel vat is a banded industrial tank taller than a tile, and ten of
+    // them on the counters plus five more along the walls turned the Lantern
+    // into a tank farm. Rendered and measured before it was cut.
+    const scatter = room.kind === 'hub'
+      ? ['banner', 'candle', 'chain']
+      : district === 'chapel'
+        ? ['candle', 'rubble', 'banner', 'skull']
+        : district === 'foundry'
+          ? ['pipe', 'rubble', 'vat', 'chain']
+          : ['rubble', 'skull', 'arch', 'chain'];
     const framesFor = (kind: string): number =>
       kind === 'candle' || kind === 'chain' || kind === 'glyph' || kind === 'brazier' ? 4
         : kind === 'banner' || kind === 'machine' || kind === 'vat' ? 2 : 1;
@@ -705,13 +766,25 @@ export class Game {
     // 'cover', not 'skull'. The skull is now flat 0.375-unit ground debris
     // and reads as nothing sitting on top of a 0.72-unit cover block; the
     // ossuary's fused rib cage is what that district barricades with.
+    //
+    // THE HUB'S BLOCKS STAY BARE, and that is the one place in the game where
+    // the paragraph above does not hold. TILE.COVER is the only tile WorldMesh
+    // draws out of the trim texture — tops and sides both — and trim is the most
+    // saturated surface the chapel owns: measured on the hub frame, hue 26.9 at
+    // saturation 0.405 against the floor's 21.4 at 0.203. Standing a prop on it
+    // hides the material the block was put there for, and props are pushed
+    // 42-54% toward the district fog while the block is not. So in the Lantern
+    // the blocks ARE the counters, and the character comes from HUB_DECOR
+    // standing on the floor around them.
     const coverProp = district === 'chapel' ? 'rubble'
       : district === 'foundry' ? 'machine' : 'cover';
-    for (const c of room.coverPoints) {
-      props.push({
-        kind: coverProp, x: c.x, y: c.y, frames: framesFor(coverProp),
-        scale: rng.range(0.92, 1.08), phase: rng.range(0, 6),
-      });
+    if (room.kind !== 'hub') {
+      for (const c of room.coverPoints) {
+        props.push({
+          kind: coverProp, x: c.x, y: c.y, frames: framesFor(coverProp),
+          scale: rng.range(0.92, 1.08), phase: rng.range(0, 6),
+        });
+      }
     }
 
     // Then dress the walls. Every one of these sits against a solid, which is
@@ -768,7 +841,11 @@ export class Game {
       }
     }
     rng.shuffle(openSpots);
-    const floorProps = district === 'chapel' ? ['skull', 'rubble'] : ['rubble', 'pipe'];
+    // The hub's open floor is where HUB_DECOR stands and where the player walks
+    // between five stations; both of those are worth more than three more piles
+    // of debris in the middle of it, and debris is what this list is.
+    const floorProps = room.kind === 'hub' ? ['candle']
+      : district === 'chapel' ? ['skull', 'rubble'] : ['rubble', 'pipe'];
     const m = Math.min(openSpots.length, 3 + rng.int(0, 4));
     for (let i = 0; i < m; i++) {
       const kind = rng.pick(floorProps);
@@ -1513,6 +1590,92 @@ export class Game {
   // Render
   // -------------------------------------------------------------------------
 
+  /**
+   * The Last Lantern's own light, and the only lever that reaches the room.
+   *
+   * WHY THE HUB NEEDED THIS AND WHY NOTHING ELSE WOULD DO.
+   *
+   * The hub borrows the chapel's whole material set, and three critic passes
+   * measured it as the same room as district one: mean hue 21.5 against 18.6,
+   * saturation 0.243 against 0.226 (tools/room-identity.mjs). The obvious
+   * remedies were tried first and measured, and both are far too small:
+   *
+   *   MORE LANTERNS. Light anchors emit `palette.accent` at radius 5.6 and
+   *   intensity 0.5, and the chapel's key light already puts the floor's light
+   *   accumulator near (1.02, 0.74, 0.43) before a single point light lands.
+   *   Adding two anchors to the hub grid moved the frame's median luminance
+   *   from 42.7 to 42.9 and its hue by 0.0 degrees. MAX_LIGHTS is 10 and the
+   *   five stations already hold five of those slots, so the whole remaining
+   *   budget is worth well under one luminance step.
+   *
+   *   MORE PROPS. Measured with the layer-ownership mask (tools/_hublayers.mjs,
+   *   the method tools/layer-audit.mjs uses): the hub frame is 54.94% floor,
+   *   24.91% wall top, 14.06% wall side and 0.66% trim — 94.57% room mesh. Every
+   *   prop, every station, the player and his lamp share the remaining 5.43%.
+   *   Set dressing cannot move a frame statistic that four surfaces own.
+   *
+   * Those four surfaces are chapel textures under chapel lighting, and both the
+   * texture set and the light rig are keyed on DistrictId — content/districtData
+   * and render/SceneRenderer. Neither is reachable from here. What IS reachable
+   * is the composite's colour grade, which has been declared, wired to a uniform
+   * and implemented in the shader since PixelPipeline was written and which
+   * nothing in the game has ever assigned: `tintAmount` was 0 for the entire
+   * life of the program. That is this project's trap 7 in its first form, an
+   * artefact registered and never referenced, and it is exactly the lever this
+   * room needs — it is the only thing that reaches all 94.57%.
+   *
+   * WHAT IT DOES, physically. The composite computes
+   * `mix(c, uTintColor * (0.3 + 0.7 * luma(c)), a)`, and the hub's linear
+   * luminance is 0.02-0.06 nearly everywhere, so that second term is within a
+   * few percent of a CONSTANT `0.31 * uTintColor`. This is therefore an airlight
+   * term: a fixed warm add, plus a (1 - a) scale. It is what a room full of
+   * hearth smoke and lamp light does to a frame and it is not what a corridor
+   * does, which is the distinction the hub has to carry.
+   *
+   * MEASURED, 1920x1080, tools/room-identity.mjs' statistic, hub only:
+   *
+   *   grade off            hue 21.5  sat 0.243  p05 14.3  p50 42.7  p95 70.7
+   *   0xffd24a at 0.12     hue 37.2  sat 0.382  p05 44.5  p50 60.1  p95 81.3
+   *
+   * against district one at hue 18.6 / 0.226 / p50 38.6. So the first
+   * transition in the game goes from 2.9 degrees of hue separation to 18.6, and
+   * from -0.017 of saturation to +0.156.
+   *
+   * THE COST, AND WHY IT IS PAID BACK RATHER THAN ACCEPTED. An airlight term
+   * lifts the blacks, and lifting the blacks costs figure/ground — which in a
+   * room with no combat means the PLAYER and the five stations. Measured by
+   * hiding the player's own batch and diffing, so the population is exactly the
+   * pixels he owns against the ground they cover: Michelson 0.251 ungraded,
+   * 0.168 at this grade, a 33% loss. `setCharacterExposure` reaches the two lit
+   * sprite batches and nothing else, and it is the renderer's own published
+   * setter. At 1.35x the same measurement reads 0.272 — 108% of the ungraded
+   * separation — and it moves the frame statistic by 0.1 degrees of hue and
+   * 0.001 of saturation, because 94.57% of the frame is not a sprite. The lift
+   * is expressed as a MULTIPLE of whatever CHARACTER_EXPOSURE installed for the
+   * district, so that table stays the one place a district's number lives.
+   *
+   * The vignette opens because a safe room should not be closing in on the
+   * player, and because it is the one knob here that does almost nothing to the
+   * statistic: sweeping it from 0.30 to 0.90 under this grade moved p05 by 6.0
+   * and hue by 0.0. It is a composition decision, not a colour one.
+   */
+  private applyHubLight(wallDt: number, dark: number): void {
+    const want = this.screen === 'hub' ? 1 : 0;
+    // Eased on a time constant rather than a rate, so the cross-fade lasts the
+    // same wall-clock time whatever the frame rate is doing.
+    this.hubLight += (want - this.hubLight) * Math.min(1, wallDt / HUB_LIGHT_TAU);
+    if (Math.abs(this.hubLight - want) < 0.002) this.hubLight = want;
+    const t = this.hubLight;
+
+    this.pipeline.vignette = (0.5 + dark * 0.3) * (1 - t) + HUB_VIGNETTE * t;
+    this.pipeline.tintColor.setHex(HUB_GRADE_TINT);
+    this.pipeline.tintAmount = HUB_GRADE_AMOUNT * t;
+    this.pipeline.bloomStrength = BLOOM_STRENGTH * (1 - t) + HUB_BLOOM * t;
+    this.scene.setCharacterExposure(
+      this.baseCharacterExposure * (1 + (HUB_CHARACTER_LIFT - 1) * t),
+    );
+  }
+
   private render(_alpha: number, wallDt: number): void {
     if (!this.scene) return;
     this.pipeline.chroma = Math.max(0, this.pipeline.chroma - wallDt * 4);
@@ -1520,7 +1683,7 @@ export class Game {
 
     const dark = this.boss && this.boss.phase >= 3 ? 1 : 0;
     this.pipeline.desaturate += (dark * 0.35 - this.pipeline.desaturate) * Math.min(1, wallDt * 2);
-    this.pipeline.vignette = 0.5 + dark * 0.3;
+    this.applyHubLight(wallDt, dark);
 
     this.scene.draw(this.world, this.camera, wallDt);
     this.drawDoorMarkers();
@@ -1545,11 +1708,26 @@ export class Game {
 
   private drawHubLabels(): void {
     if (this.screen !== 'hub') return;
+    // The furniture first, so a station standing at the same depth as a lamp
+    // wins the overlap. Both go through the same batch and the same push, and
+    // the depth buffer sorts everything that is not a tie.
+    for (const d of HUB_DECOR) {
+      if (this.hiddenDecor && d.x === this.hiddenDecor.x && d.y === this.hiddenDecor.y) continue;
+      this.scene.drawHubStation(d.kind, d.x, d.y, this.world.time);
+    }
     for (const s of this.hubStations) {
       this.scene.drawHubStation(s.id, s.x, s.y, this.world.time);
       // Scale must be a whole number: the glyph cell is 7x9 texels and a
       // fractional scale nearest-samples rows straight out of the letterforms.
-      this.scene.drawLabel(HUB_LABELS[s.id], s.x, s.y, 1.9, 0xffd479, 1);
+      //
+      // The height is the larger of the shared baseline and this station's own
+      // declared height plus a clear gap. Today that is always the baseline —
+      // the tallest station is 52/32 = 1.625 units — so nothing moves; what it
+      // buys is that a taller station added later pushes its own label clear
+      // instead of wearing it, which is the relationship NPC_HEIGHT_UNITS was
+      // authored to express and which nothing read until now.
+      const h = Math.max(HUB_LABEL_HEIGHT, NPC_HEIGHT_UNITS[s.id] + HUB_LABEL_GAP);
+      this.scene.drawLabel(HUB_LABELS[s.id], s.x, s.y, h, 0xffd479, 1);
     }
   }
 
@@ -1937,6 +2115,33 @@ export class Game {
       godMode: (on: boolean): void => { this.world.player.incomingDamageMul = on ? 0 : 1; },
       openOverlay: (s: ScreenName): void => this.pushOverlay(s),
       closeOverlay: (): void => this.popOverlay(),
+      /**
+       * The hub's authored furniture, as the frame loop sees it.
+       *
+       * Returned from HUB_DECOR itself rather than restated, so a probe that
+       * walks this is walking the population that is actually drawn. Paired
+       * with `hideHubDecorAt`, that lets a tool ask the only question worth
+       * asking about authored decoration: does every one of these put pixels
+       * on the screen? Under a 54-degree camera the south wall's own face is
+       * drawn WALL_HEIGHT * cos(pitch) = 1.38 units up the screen from its
+       * base, so the last row and a bit of any room is behind it — and a
+       * hearth authored onto that row is art that nothing draws.
+       */
+      hubDecor: (): Array<{ kind: string; x: number; y: number }> =>
+        HUB_DECOR.map((d) => ({ kind: d.kind, x: d.x, y: d.y })),
+      /** Suppresses one decor item for the diff. Pass null to restore. */
+      hideHubDecorAt: (p: { x: number; y: number } | null): void => { this.hiddenDecor = p; },
+      /**
+       * Re-pushes the hub's stations, furniture and labels into the batches.
+       *
+       * The probe has to call this because these are drawn from `render`, after
+       * `scene.draw`, and not from `scene.draw` itself — so a tool that redraws
+       * the scene the way every other instrument here does would produce two
+       * captures with no decor in either and score every item at zero visible
+       * pixels. That is the measurement-population failure this hook exists to
+       * avoid, in the tool that exists to catch it.
+       */
+      pushHubOverlay: (): void => this.drawHubLabels(),
       /** Live exits, so an automated run can walk to one instead of teleporting. */
       doors: (): Array<{ x: number; y: number; node: number; armed: boolean }> =>
         this.activeDoors.map((d) => ({ x: d.x, y: d.y, node: d.nodeIndex, armed: d.armed })),
@@ -2131,6 +2336,13 @@ export class Game {
         opts: {
           shape?: TelegraphShape; inner?: number; arc?: number; facing?: number; index?: number;
           /**
+           * Half-width of a `line`. The beam is the only shape whose size is
+           * not its radius, and a probe that could not set it would be
+           * measuring a capsule 0.19 units wide - `radius * 0.35`, the
+           * annulus default - against one the game draws at 0.55.
+           */
+          width?: number;
+          /**
            * Where the marker is CENTRED, when that is not the enemy.
            *
            * Without this the probe could only draw on the owner's body, so the
@@ -2165,6 +2377,18 @@ export class Game {
           this.world.warnEdgeAt(e, opts.atX!, opts.atY!, radius, HAZARD.warn, 0.2);
         } else if (shape === 'cone') {
           this.world.warnCone(e, radius, opts.arc ?? 1.15, HAZARD.warn, 0.2);
+        } else if (shape === 'line') {
+          // A line's direction is `vecX/vecY`, the pair the damage check reads,
+          // so `facing` aims it through the same field a brain would set
+          // rather than through a second one only the probe knows about.
+          if (opts.facing !== undefined) {
+            e.vecX = Math.cos(opts.facing);
+            e.vecY = Math.sin(opts.facing);
+          } else if (Math.hypot(e.vecX, e.vecY) < 1e-4) {
+            e.vecX = 1;
+            e.vecY = 0;
+          }
+          this.world.warnLine(e, radius, opts.width ?? radius * 0.35, HAZARD.warn, 0.2);
         } else if (shape === 'edge') {
           this.world.warnEdge(e, radius, HAZARD.warn, 0.2);
         } else {
@@ -2198,8 +2422,16 @@ export class Game {
        * owns is how this project came to report a marker at 0.47 of its
        * declared radius for the whole of its life and call it fine.
        */
-      ringStroke: (): { core: number; rim: number; cell: number } => ({
+      ringStroke: (): { core: number; rim: number; cell: number; dash: number } => ({
         core: RING_CORE, rim: RING_RIM, cell: 64,
+        // The dashed stroke a cone's arc and a line's rails are laid out of,
+        // in WORLD units rather than texels, because those two shapes are not
+        // drawn from a ring texture at all. `telegraph-contrast` decides which
+        // pixels are a line's boundary from this: the rails sit at the
+        // declared half-width and the ink is this thick about them, and a tool
+        // holding its own copy of that number is how the same tool came to
+        // score every marker in the game at 0.47 of its declared radius.
+        dash: CONE_STROKE,
       }),
       /**
        * Where the closing ring stands at a point in the wind-up, from the
@@ -2345,7 +2577,54 @@ const PAUSING_OVERLAYS = new Set<ScreenName>(['pause', 'settings', 'controls', '
 /** The hub's first N light anchors are its stations, in row-major order. */
 const HUB_STATION_COUNT = 5;
 
-const HUB_LABELS: Record<HubStation['id'], string> = {
+/**
+ * The composite bloom the game runs at everywhere except the hub.
+ *
+ * Named here because `applyHubLight` now writes `pipeline.bloomStrength` every
+ * frame, and a lerp needs both ends. It is PixelPipeline's own field default,
+ * restated rather than read, so that the number the districts run at is visible
+ * next to the number the hub runs at.
+ */
+const BLOOM_STRENGTH = 0.5;
+
+/**
+ * The Last Lantern's grade. Every number here is argued on `applyHubLight`.
+ *
+ * The hex is a tallow-lamp yellow. It is not a district colour and it is not
+ * trying to be: what the grade adds is a near-constant warm airlight, so the
+ * hue this hex carries is the hue the whole room drifts toward. 0xffd24a lands
+ * the hub at 37.2 degrees against district one's 18.6; the warmer candidates
+ * that were measured alongside it (0xffb347, 0xff9a3c) buy more saturation and
+ * less hue, and the hue is what the hub had none of.
+ */
+const HUB_GRADE_TINT = 0xffd24a;
+/**
+ * How much of it. Measured across 0.04 to 0.16: hue and saturation rise fast to
+ * about 0.12 and then flatten, while the black lift keeps climbing linearly, so
+ * this is the knee. At 0.16 the frame's 5th-percentile luminance reaches 51 of
+ * 255 and the room has no dark values left in it at all.
+ */
+const HUB_GRADE_AMOUNT = 0.12;
+/** Open, because the safe room is the one place that is not closing in. */
+const HUB_VIGNETTE = 0.34;
+/** Lamps in a lit room bloom; the same lamps in a dungeon corridor do not. */
+const HUB_BLOOM = 0.72;
+/**
+ * Multiplier on the district's own CHARACTER_EXPOSURE while the hub grade is
+ * up, to pay back the figure/ground the airlight costs. 1.35 measures 108% of
+ * the ungraded player/ground Michelson; see `applyHubLight`.
+ */
+const HUB_CHARACTER_LIFT = 1.35;
+
+/** Seconds for the hub's light to cross-fade in or out. */
+const HUB_LIGHT_TAU = 0.55;
+
+/** Shared baseline for the five station names, in world units above the floor. */
+const HUB_LABEL_HEIGHT = 1.9;
+/** Clearance between a station's own head and the underside of its label. */
+const HUB_LABEL_GAP = 0.14;
+
+const HUB_LABELS: Record<NpcStationKind, string> = {
   altar: 'ARMOURY',
   upgrades: 'MASKSMITH',
   history: 'RECORDS',
